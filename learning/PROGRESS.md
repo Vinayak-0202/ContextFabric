@@ -1,0 +1,101 @@
+# ContextFabric learning progress
+
+## 2026-12-09 — Application foundation
+
+### Implemented
+
+- Generated the Maven/Java Spring Boot application using Spring Initializr.
+- Configured Spring Boot 4.2.0, Java 21, group `com.contextfabric`, artifact `contextfabric`, name `ContextFabric`, JAR packaging and package `com.contextfabric`.
+- Included Web MVC, Validation, Actuator and the test starter.
+- Included Maven wrappers and the generated application context smoke test.
+
+### Verification completed
+
+- `.\mvnw.cmd -B verify` completed with BUILD SUCCESS (one test, zero failures or errors).
+- The packaged JAR started successfully with Java 21 and embedded Tomcat on port 8080.
+- `GET /actuator/health` returned HTTP 200 with `status: UP`.
+- Generated source and configuration remain uncommitted for review.
+
+### Topics to understand next
+
+These are learning checkpoints, not claims of completed understanding:
+
+- How `main`, `SpringApplication.run` and `@SpringBootApplication` start the application context and embedded server.
+- How Maven's parent POM and dependency management choose compatible library versions.
+- How `test`, `package` and `verify` relate in the Maven lifecycle.
+- Why a successful health response does not prove business behavior or tenant isolation.
+
+### Next implementation exercise
+
+Review the source registration feature below, then practice tracing a request through validation, controller and service before adding persistence.
+
+### Interview questions
+
+1. What does `@SpringBootApplication` combine, and where does component scanning start?
+2. How does an executable Spring Boot JAR serve HTTP without a separately installed Tomcat?
+3. What does a context startup test verify, and what does it leave untested?
+
+## 2026-12-09 — In-memory source registration
+
+### Implemented
+
+- Added POST registration, GET by UUID and GET list under `/api/v1/tenants/{tenantId}/sources`.
+- Added `REST` and `WEBHOOK` types and `REGISTERED` status using enums.
+- Added immutable request/response records; `@Valid`, `@NotBlank` and `@NotNull` enforce the HTTP input contract.
+- Injected `SourceService` into a thin `@RestController` through its constructor.
+- Stored registrations in a singleton service's `ConcurrentHashMap<UUID, SourceResponse>`.
+- Scoped reads to the requested tenant, returning the same 404 for absent and other-tenant sources.
+- Added Problem Details errors and restricted the default server bind address to loopback for local development.
+- Added API contract, invalid input, tenant scoping and concurrent registration tests.
+
+### Verification completed
+
+- `.\mvnw.cmd -B -ntp verify`: BUILD SUCCESS; 20 tests passed, zero failures or errors.
+- The concurrency test registered 200 sources using eight worker threads and verified retrieval and tenant list counts.
+- Packaged JAR HTTP smoke test: POST returned 201 with the expected body, GET by ID matched it, GET list contained it, and GET using another tenant returned 404.
+- Stopped the temporary smoke-test application after verification. Changes remain uncommitted for review.
+
+### Engineering observations
+
+- A plain `HashMap` is unsuitable for simultaneous writes from HTTP request threads. `ConcurrentHashMap` provides thread-safe individual operations; it does not make a sequence of operations transactional.
+- Immutable response records avoid later mutation of values shared between threads.
+- Validation belongs at the HTTP boundary in this version. Calling the service directly bypasses MVC validation.
+- JSON numeric enum input was initially accepted by the parser; a failing test exposed this, and numeric enum deserialization is now disabled.
+- Storing a tenant ID and checking it during reads prevents accidental cross-tenant lookup, but callers can still impersonate any tenant without authentication.
+- Records disappear on restart. Listing is an O(total sources) scan plus sorting and is not a consistent snapshot during concurrent writes.
+
+### Review exercises and interview questions
+
+1. Trace `POST` from JSON deserialization through `@Valid`, the controller and the injected service. Where does invalid input stop?
+2. Explain why constructor injection makes the service dependency explicit and testable.
+3. Debug a GET using the wrong tenant ID: which branch returns 404, and why should it match an unknown UUID's response?
+4. Why does `ConcurrentHashMap` not make a future check-then-insert duplicate-name rule atomic? Compare `putIfAbsent` with a database unique constraint.
+5. Reimplement `SourceService.list` yourself, then run the tenant scoping tests. How would its cost change with millions of registrations?
+
+## 2026-12-09 — Manual API requests in VS Code
+
+- Added `requests/sources.http` for the VS Code REST Client extension, using reusable base URL and tenant variables.
+- Added named registration response chaining to retrieve the generated source UUID automatically.
+- Included health, REST/webhook registration, retrieval, listing, tenant mismatch and invalid input examples with expected status comments.
+- Documented setup and request ordering in the README. These requests support manual exploration; automated coverage remains in the Java tests.
+
+## 2026-12-10 — PostgreSQL startup debugging
+
+- Traced SQLSTATE `28P01` to PostgreSQL rejecting the application's credentials. A TCP `SELECT 1` authenticated with the running container's password.
+- Reached Flyway after setting the JVM timezone to UTC. PostgreSQL had rejected the `Asia/Calcutta` timezone sent by the JDBC driver with SQLSTATE `22023`.
+- Verified Flyway applied `V1` and reported schema version `1` on restart. With port `8080` occupied, ContextFabric started on `8081` and `/actuator/health` returned `UP`.
+- Ran `.\mvnw.cmd -B -ntp verify` against the local setup. All 20 tests passed.
+- Confirmed that Compose resolved a different password from the existing container's working credential. Added `start-local.ps1` to reuse that container, verify authentication over TCP, and start Spring Boot on port `8081` with a UTC JVM timezone. The launcher passed the health, source registration (`201`), and source retrieval (`200`) smoke checks.
+- Interview question: How can a database readiness probe succeed while a Spring Boot application still fails on startup? Which checks distinguish service availability, authentication and migration status?
+
+## 2026-12-10 — JDBC source repository
+
+- Implemented parameterized source inserts, tenant-scoped lookup and listing, and explicit mapping from PostgreSQL UUID and text columns to the `Source` record.
+- Verified against local PostgreSQL that a source round-trips and reads stay within the requested tenant. The integration test rolls back its fixtures. Maven verification passed all 21 tests.
+- Service wiring and tenant onboarding are pending. The source HTTP API currently uses in-memory storage.
+
+## 2026-12-10 — Source API persistence
+
+- Wired `SourceService` to `SourceRepository`. Source registration, retrieval, and listing now use PostgreSQL. A registration for an unknown tenant returns HTTP 404.
+- Maven verification passed all 22 tests against local PostgreSQL, including HTTP contract tests, tenant isolation, unknown-tenant registration, and concurrent writes.
+- Confirmed `T-001` and `T-002` exist for the manual API requests. The tenant onboarding API and application restart smoke test are pending.

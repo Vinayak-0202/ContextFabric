@@ -1,0 +1,24 @@
+services:
+  postgres:
+    image: postgres:17
+    container_name: contextfabric-postgres
+
+    environment:
+      POSTGRES_DB: contextfabric
+      POSTGRES_USER: contextfabric
+      POSTGRES_PASSWORD: ${CF_DB_PASSWORD:?Set CF_DB_PASSWORD}
+
+    ports:
+      - "127.0.0.1:5433:5432"
+
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U contextfabric -d contextfabric"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  postgres_data:

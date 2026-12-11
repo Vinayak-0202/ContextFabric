@@ -1,0 +1,95 @@
+# VS Code extension: REST Client (humao.rest-client).
+# Start the application, then click Send Request above a request.
+# Run registerSource before requests that use its response ID.
+# Seed T-001 and T-002 using the README before testing a fresh database.
+@baseUrl = http://127.0.0.1:8081
+@tenantId = T-001
+@otherTenantId = T-002
+
+### Health check - expected 200 with status UP
+GET {{baseUrl}}/actuator/health
+Accept: application/json
+
+### Register REST source - expected 201, REGISTERED status and Location header
+# @name registerSource
+POST {{baseUrl}}/api/v1/tenants/{{tenantId}}/sources
+Content-Type: application/json
+Accept: application/json
+
+{
+  "name": "Primary SUPPORT",
+  "type": "REST"
+}
+
+### Retrieve the REST source - expected 200 with the registered source
+GET {{baseUrl}}/api/v1/tenants/{{tenantId}}/sources/{{registerSource.response.body.$.id}}
+Accept: application/json
+
+### List tenant sources - expected 200 with a JSON array
+GET {{baseUrl}}/api/v1/tenants/{{tenantId}}/sources
+Accept: application/json
+
+### Register webhook source - expected 201
+POST {{baseUrl}}/api/v1/tenants/{{tenantId}}/sources
+Content-Type: application/json
+Accept: application/json
+
+{
+  "name": "CRM Events",
+  "type": "WEBHOOK"
+}
+
+### Other tenant cannot retrieve the REST source - expected 404
+GET {{baseUrl}}/api/v1/tenants/{{otherTenantId}}/sources/{{registerSource.response.body.$.id}}
+Accept: application/problem+json
+
+### List other tenant sources - expected 200; excludes the first tenant's sources
+GET {{baseUrl}}/api/v1/tenants/{{otherTenantId}}/sources
+Accept: application/json
+
+### Blank name - expected 400
+POST {{baseUrl}}/api/v1/tenants/{{tenantId}}/sources
+Content-Type: application/json
+Accept: application/problem+json
+
+{
+  "name": "   ",
+  "type": "REST"
+}
+
+### Missing type - expected 400
+POST {{baseUrl}}/api/v1/tenants/{{tenantId}}/sources
+Content-Type: application/json
+Accept: application/problem+json
+
+{
+  "name": "Primary CRM"
+}
+
+### Unsupported type - expected 400
+POST {{baseUrl}}/api/v1/tenants/{{tenantId}}/sources
+Content-Type: application/json
+Accept: application/problem+json
+
+{
+  "name": "Primary CRM",
+  "type": "FTP"
+}
+
+### Numeric type - expected 400 (enum ordinals are not accepted)
+POST {{baseUrl}}/api/v1/tenants/{{tenantId}}/sources
+Content-Type: application/json
+Accept: application/problem+json
+
+{
+  "name": "Primary CRM",
+  "type": 0
+}
+
+### Unknown source - expected 404
+GET {{baseUrl}}/api/v1/tenants/{{tenantId}}/sources/00000000-0000-0000-0000-000000000000
+Accept: application/problem+json
+
+### Malformed source ID - expected 400
+GET {{baseUrl}}/api/v1/tenants/{{tenantId}}/sources/not-a-uuid
+Accept: application/problem+json
