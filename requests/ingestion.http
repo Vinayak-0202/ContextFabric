@@ -1,0 +1,108 @@
+# Open in VS Code REST Client (humao.rest-client).
+# Start ContextFabric with .\start-local.ps1, then send requests from top to bottom.
+# Named responses supply IDs automatically. Run the setup POSTs again for a fresh source.
+# Change baseUrl if ContextFabric is listening on a different port.
+@baseUrl = http://127.0.0.1:8081
+@tenantsUrl = {{baseUrl}}/api/v1/tenants
+@externalEventId = EVT-001
+@unknownEventId = 00000000-0000-0000-0000-000000000000
+
+### Create a tenant - 201 Created
+# @name createIngestionTenant
+POST {{tenantsUrl}}
+Content-Type: application/json
+Accept: application/json
+
+{
+  "name": "Ingestion Test Tenant"
+}
+
+### Register a source for the tenant - 201 Created
+# @name registerIngestionSource
+POST {{tenantsUrl}}/{{createIngestionTenant.response.body.$.id}}/sources
+Content-Type: application/json
+Accept: application/json
+
+{
+  "name": "CRM Events",
+  "type": "WEBHOOK"
+}
+
+### Create a second tenant for the isolation check - 201 Created
+# @name createOtherIngestionTenant
+POST {{tenantsUrl}}
+Content-Type: application/json
+Accept: application/json
+
+{
+  "name": "Other Ingestion Tenant"
+}
+
+### Ingest a new event - 201 Created, status RECEIVED, and Location ending in the receipt ID
+# @name ingestEvent
+POST {{tenantsUrl}}/{{createIngestionTenant.response.body.$.id}}/sources/{{registerIngestionSource.response.body.$.id}}/events
+Content-Type: application/json
+Accept: application/json
+
+{
+  "externalEventId": "{{externalEventId}}",
+  "eventType": "customer.created",
+  "payload": {
+    "customerId": "CUS-101",
+    "name": "Alex",
+    "email": "alex@example.com"
+  }
+}
+
+### Retry the same event - 200 OK with the same id and receivedAt and the current status
+POST {{tenantsUrl}}/{{createIngestionTenant.response.body.$.id}}/sources/{{registerIngestionSource.response.body.$.id}}/events
+Content-Type: application/json
+Accept: application/json
+
+{
+  "externalEventId": "{{externalEventId}}",
+  "eventType": "customer.created",
+  "payload": {
+    "customerId": "CUS-101",
+    "name": "Alex",
+    "email": "alex@example.com"
+  }
+}
+
+### Reuse the external event ID with a changed payload - 409 Conflict
+POST {{tenantsUrl}}/{{createIngestionTenant.response.body.$.id}}/sources/{{registerIngestionSource.response.body.$.id}}/events
+Content-Type: application/json
+Accept: application/problem+json
+
+{
+  "externalEventId": "{{externalEventId}}",
+  "eventType": "customer.created",
+  "payload": {
+    "customerId": "CUS-101",
+    "name": "Taylor",
+    "email": "alex@example.com"
+  }
+}
+
+### Retrieve the event receipt after the conflict - 200 OK with the current status
+GET {{tenantsUrl}}/{{createIngestionTenant.response.body.$.id}}/sources/{{registerIngestionSource.response.body.$.id}}/events/{{ingestEvent.response.body.$.id}}
+Accept: application/json
+
+### Submit an array instead of an object payload - 400 Bad Request
+POST {{tenantsUrl}}/{{createIngestionTenant.response.body.$.id}}/sources/{{registerIngestionSource.response.body.$.id}}/events
+Content-Type: application/json
+Accept: application/problem+json
+
+{
+  "externalEventId": "{{externalEventId}}",
+  "eventType": "customer.created",
+  "payload": []
+}
+
+### Retrieve an unknown event - 404 Not Found
+GET {{tenantsUrl}}/{{createIngestionTenant.response.body.$.id}}/sources/{{registerIngestionSource.response.body.$.id}}/events/{{unknownEventId}}
+Accept: application/problem+json
+
+### Retrieve the event through the second tenant - 404 Not Found
+GET {{tenantsUrl}}/{{createOtherIngestionTenant.response.body.$.id}}/sources/{{registerIngestionSource.response.body.$.id}}/events/{{ingestEvent.response.body.$.id}}
+Accept: application/problem+json

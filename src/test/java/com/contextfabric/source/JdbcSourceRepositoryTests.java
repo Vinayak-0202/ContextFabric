@@ -2,15 +2,18 @@ package com.contextfabric.source;
 
 import java.util.UUID;
 
+import com.contextfabric.PostgresTestConfiguration;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.annotation.Transactional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest
+@Import(PostgresTestConfiguration.class)
 @Transactional
 class JdbcSourceRepositoryTests {
 

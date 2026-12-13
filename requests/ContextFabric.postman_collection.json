@@ -1,0 +1,1064 @@
+{
+  "info": {
+    "name": "ContextFabric | Tenant, Source and Ingestion APIs",
+    "description": "Start ContextFabric and PostgreSQL, then run the collection in order. Set baseUrl if the app uses a different port. The collection creates two test tenants, one source and one event, then captures their IDs for the remaining checks. To check persistence, restart ContextFabric against the same database and resend Retrieve source or Retrieve event receipt with the original IDs.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:8081",
+      "type": "string"
+    },
+    {
+      "key": "tenantId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "otherTenantId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "sourceId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "unknownTenantId",
+      "value": "00000000-0000-0000-0000-000000000000",
+      "type": "string"
+    },
+    {
+      "key": "unknownSourceId",
+      "value": "00000000-0000-0000-0000-000000000000",
+      "type": "string"
+    },
+    {
+      "key": "externalEventId",
+      "value": "EVT-001",
+      "type": "string"
+    },
+    {
+      "key": "eventId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "eventReceipt",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "unknownEventId",
+      "value": "00000000-0000-0000-0000-000000000000",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "Tenants",
+      "item": [
+        {
+          "name": "Create tenant",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+                  "if (pm.response.code === 201) {",
+                  "    const body = pm.response.json();",
+                  "    pm.test(\"Response contains a UUID and the submitted name\", () => {",
+                  "        pm.expect(body.id).to.match(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i);",
+                  "        pm.expect(body.name).to.equal(\"RetailCo\");",
+                  "    });",
+                  "    pm.test(\"Location points to the new resource\", () => pm.expect(pm.response.headers.get(\"Location\")).to.include(\"/api/v1/tenants\" + \"/\" + body.id));",
+                  "    if (body.id) pm.collectionVariables.set(\"tenantId\", body.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"RetailCo\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/tenants",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "tenants"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Retrieve tenant",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Returns the created tenant\", () => {",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body.id).to.equal(pm.collectionVariables.get(\"tenantId\"));",
+                  "    pm.expect(body.name).to.equal(\"RetailCo\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/tenants/{{tenantId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "tenants",
+                "{{tenantId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Retrieve unknown tenant",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 404\", () => pm.response.to.have.status(404));",
+                  "pm.test(\"Problem detail\", () => pm.expect(pm.response.json().detail).to.equal(\"Tenant not found\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/problem+json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/tenants/{{unknownTenantId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "tenants",
+                "{{unknownTenantId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Reject blank tenant name",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 400\", () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/problem+json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"   \"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/tenants",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "tenants"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Create second tenant",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+                  "if (pm.response.code === 201) {",
+                  "    const body = pm.response.json();",
+                  "    pm.test(\"Response contains a UUID and the submitted name\", () => {",
+                  "        pm.expect(body.id).to.match(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i);",
+                  "        pm.expect(body.name).to.equal(\"OtherCo\");",
+                  "    });",
+                  "    pm.test(\"Location points to the new resource\", () => pm.expect(pm.response.headers.get(\"Location\")).to.include(\"/api/v1/tenants\" + \"/\" + body.id));",
+                  "    if (body.id) pm.collectionVariables.set(\"otherTenantId\", body.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"OtherCo\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/tenants",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "tenants"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Sources",
+      "item": [
+        {
+          "name": "List sources for the new tenant",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"New tenant has no sources\", () => pm.expect(pm.response.json()).to.deep.equal([]));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/tenants/{{tenantId}}/sources",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "tenants",
+                "{{tenantId}}",
+                "sources"
+              ]
+            },
+            "description": "Run before Register source. When sending requests individually, create a fresh tenant before repeating this check."
+          }
+        },
+        {
+          "name": "Register source",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+                  "if (pm.response.code === 201) {",
+                  "    const body = pm.response.json();",
+                  "    pm.test(\"Response contains a UUID and the submitted name\", () => {",
+                  "        pm.expect(body.id).to.match(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i);",
+                  "        pm.expect(body.name).to.equal(\"Retail Events\");",
+                  "    });",
+                  "    pm.test(\"Location points to the new resource\", () => pm.expect(pm.response.headers.get(\"Location\")).to.include(\"/api/v1/tenants/\" + pm.collectionVariables.get(\"tenantId\") + \"/sources\" + \"/\" + body.id));",
+                  "    if (body.id) pm.collectionVariables.set(\"sourceId\", body.id);",
+                  "}",
+                  "pm.test(\"Source belongs to the tenant and is registered\", () => {",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body.tenantId).to.equal(pm.collectionVariables.get(\"tenantId\"));",
+                  "    pm.expect(body.type).to.equal(\"WEBHOOK\");",
+                  "    pm.expect(body.status).to.equal(\"REGISTERED\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Retail Events\",\n  \"type\": \"WEBHOOK\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/tenants/{{tenantId}}/sources",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "tenants",
+                "{{tenantId}}",
+                "sources"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Retrieve source",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Returns the registered source\", () => {",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body.id).to.equal(pm.collectionVariables.get(\"sourceId\"));",
+                  "    pm.expect(body.tenantId).to.equal(pm.collectionVariables.get(\"tenantId\"));",
+                  "    pm.expect(body.name).to.equal(\"Retail Events\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/tenants/{{tenantId}}/sources/{{sourceId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "tenants",
+                "{{tenantId}}",
+                "sources",
+                "{{sourceId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "List sources for the tenant",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"List includes the registered source and is scoped to the tenant\", () => {",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body.map(source => source.id)).to.include(pm.collectionVariables.get(\"sourceId\"));",
+                  "    pm.expect(body.every(source => source.tenantId === pm.collectionVariables.get(\"tenantId\"))).to.be.true;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/tenants/{{tenantId}}/sources",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "tenants",
+                "{{tenantId}}",
+                "sources"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Reject source registration for an unknown tenant",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 404\", () => pm.response.to.have.status(404));",
+                  "pm.test(\"Problem detail\", () => pm.expect(pm.response.json().detail).to.equal(\"Tenant not found\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/problem+json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Retail Events\",\n  \"type\": \"WEBHOOK\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/tenants/{{unknownTenantId}}/sources",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "tenants",
+                "{{unknownTenantId}}",
+                "sources"
+              ]
+            }
+          }
+        },
+        {
+          "name": "List sources for an unknown tenant",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 404\", () => pm.response.to.have.status(404));",
+                  "pm.test(\"Problem detail\", () => pm.expect(pm.response.json().detail).to.equal(\"Tenant not found\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/problem+json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/tenants/{{unknownTenantId}}/sources",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "tenants",
+                "{{unknownTenantId}}",
+                "sources"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Reject cross-tenant source lookup",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 404\", () => pm.response.to.have.status(404));",
+                  "pm.test(\"Problem detail\", () => pm.expect(pm.response.json().detail).to.equal(\"Source not found for this tenant\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/problem+json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/tenants/{{otherTenantId}}/sources/{{sourceId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "tenants",
+                "{{otherTenantId}}",
+                "sources",
+                "{{sourceId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Retrieve unknown source",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 404\", () => pm.response.to.have.status(404));",
+                  "pm.test(\"Problem detail\", () => pm.expect(pm.response.json().detail).to.equal(\"Source not found for this tenant\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/problem+json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/tenants/{{tenantId}}/sources/{{unknownSourceId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "tenants",
+                "{{tenantId}}",
+                "sources",
+                "{{unknownSourceId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Reject invalid source type",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 400\", () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/problem+json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Retail Events\",\n  \"type\": \"FTP\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/tenants/{{tenantId}}/sources",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "tenants",
+                "{{tenantId}}",
+                "sources"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Ingestion",
+      "description": "For a fresh run, send Create tenant, Create second tenant, and Register source first, or run the whole collection. The create request saves the receipt for the retry and GET checks. Use a fresh source or change externalEventId before starting the folder again.",
+      "item": [
+        {
+          "name": "Ingest event",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+                  "if (pm.response.code === 201) {",
+                  "    const receipt = pm.response.json();",
+                  "    pm.test(\"Receipt contains the submitted metadata\", () => {",
+                  "        pm.expect(receipt.id).to.match(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i);",
+                  "        pm.expect(receipt.externalEventId).to.equal(pm.collectionVariables.get(\"externalEventId\"));",
+                  "        pm.expect(receipt.eventType).to.equal(\"customer.created\");",
+                  "        pm.expect(receipt.status).to.equal(\"RECEIVED\");",
+                  "        pm.expect(Number.isNaN(Date.parse(receipt.receivedAt))).to.equal(false);",
+                  "        pm.expect(receipt).to.not.have.property(\"payload\");",
+                  "    });",
+                  "    pm.test(\"Location points to the receipt\", () => {",
+                  "        const receiptUrl = pm.variables.replaceIn(pm.request.url.toString()) + \"/\" + receipt.id;",
+                  "        pm.expect(pm.response.headers.get(\"Location\")).to.equal(receiptUrl);",
+                  "    });",
+                  "    pm.collectionVariables.set(\"eventId\", receipt.id);",
+                  "    pm.collectionVariables.set(\"eventReceipt\", JSON.stringify(receipt));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"externalEventId\": \"{{externalEventId}}\",\n  \"eventType\": \"customer.created\",\n  \"payload\": {\n    \"customerId\": \"CUS-101\",\n    \"name\": \"Alex\",\n    \"email\": \"alex@example.com\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/tenants/{{tenantId}}/sources/{{sourceId}}/events",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "tenants",
+                "{{tenantId}}",
+                "sources",
+                "{{sourceId}}",
+                "events"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Retry identical event",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Preserves receipt identity and returns a lifecycle status\", () => {",
+                  "    const original = JSON.parse(pm.collectionVariables.get(\"eventReceipt\"));",
+                  "    const receipt = pm.response.json();",
+                  "    for (const field of [\"id\", \"externalEventId\", \"eventType\", \"receivedAt\"]) {",
+                  "        pm.expect(receipt[field]).to.equal(original[field]);",
+                  "    }",
+                  "    pm.expect([\"RECEIVED\", \"PROCESSING\", \"RETRY_WAIT\", \"COMPLETED\", \"DEAD_LETTER\"]).to.include(receipt.status);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"externalEventId\": \"{{externalEventId}}\",\n  \"eventType\": \"customer.created\",\n  \"payload\": {\n    \"customerId\": \"CUS-101\",\n    \"name\": \"Alex\",\n    \"email\": \"alex@example.com\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/tenants/{{tenantId}}/sources/{{sourceId}}/events",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "tenants",
+                "{{tenantId}}",
+                "sources",
+                "{{sourceId}}",
+                "events"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Reject changed payload for the same event ID",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 409\", () => pm.response.to.have.status(409));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/problem+json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"externalEventId\": \"{{externalEventId}}\",\n  \"eventType\": \"customer.created\",\n  \"payload\": {\n    \"customerId\": \"CUS-101\",\n    \"name\": \"Taylor\",\n    \"email\": \"alex@example.com\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/tenants/{{tenantId}}/sources/{{sourceId}}/events",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "tenants",
+                "{{tenantId}}",
+                "sources",
+                "{{sourceId}}",
+                "events"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Retrieve event receipt",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Preserves receipt identity and returns a lifecycle status\", () => {",
+                  "    const original = JSON.parse(pm.collectionVariables.get(\"eventReceipt\"));",
+                  "    const receipt = pm.response.json();",
+                  "    for (const field of [\"id\", \"externalEventId\", \"eventType\", \"receivedAt\"]) {",
+                  "        pm.expect(receipt[field]).to.equal(original[field]);",
+                  "    }",
+                  "    pm.expect([\"RECEIVED\", \"PROCESSING\", \"RETRY_WAIT\", \"COMPLETED\", \"DEAD_LETTER\"]).to.include(receipt.status);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/tenants/{{tenantId}}/sources/{{sourceId}}/events/{{eventId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "tenants",
+                "{{tenantId}}",
+                "sources",
+                "{{sourceId}}",
+                "events",
+                "{{eventId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Reject non-object payload",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 400\", () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/problem+json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"externalEventId\": \"{{externalEventId}}\",\n  \"eventType\": \"customer.created\",\n  \"payload\": []\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/tenants/{{tenantId}}/sources/{{sourceId}}/events",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "tenants",
+                "{{tenantId}}",
+                "sources",
+                "{{sourceId}}",
+                "events"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Retrieve unknown event",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 404\", () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/problem+json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/tenants/{{tenantId}}/sources/{{sourceId}}/events/{{unknownEventId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "tenants",
+                "{{tenantId}}",
+                "sources",
+                "{{sourceId}}",
+                "events",
+                "{{unknownEventId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Reject cross-tenant event lookup",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 404\", () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/problem+json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/tenants/{{otherTenantId}}/sources/{{sourceId}}/events/{{eventId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "tenants",
+                "{{otherTenantId}}",
+                "sources",
+                "{{sourceId}}",
+                "events",
+                "{{eventId}}"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

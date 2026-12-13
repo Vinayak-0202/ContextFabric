@@ -1,0 +1,79 @@
+# VS Code REST Client (humao.rest-client). Start ContextFabric and send requests
+# in order so named responses supply the IDs. No SQL fixtures are needed.
+# Use SourceServiceTests against a test database for concurrent registrations
+# and transaction rollback. Each request below is sent independently.
+@tenantsUrl = http://127.0.0.1:8081/api/v1/tenants
+@unknownTenantId = 00000000-0000-0000-0000-000000000000
+
+### Create tenant - 201 Created with id, name, and Location
+# @name createTenant
+POST {{tenantsUrl}}
+Content-Type: application/json
+
+{
+  "name": "RetailCo"
+}
+
+### Retrieve tenant - 200 OK with the same id and name
+GET {{tenantsUrl}}/{{createTenant.response.body.$.id}}
+Accept: application/json
+
+### Retrieve nonexistent tenant - 404 Not Found
+GET {{tenantsUrl}}/{{unknownTenantId}}
+Accept: application/problem+json
+
+### Create tenant with blank name - 400 Bad Request
+POST {{tenantsUrl}}
+Content-Type: application/json
+Accept: application/problem+json
+
+{
+  "name": "   "
+}
+
+### List sources for the newly created tenant before registering any - 200 with []
+GET {{tenantsUrl}}/{{createTenant.response.body.$.id}}/sources
+Accept: application/json
+
+### Register source for the existing tenant - 201 Created
+# @name registerTenantSource
+POST {{tenantsUrl}}/{{createTenant.response.body.$.id}}/sources
+Content-Type: application/json
+
+{
+  "name": "Retail Events",
+  "type": "WEBHOOK"
+}
+
+### Register source for an unknown tenant - 404 Not Found
+POST {{tenantsUrl}}/{{unknownTenantId}}/sources
+Content-Type: application/json
+Accept: application/problem+json
+
+{
+  "name": "Retail Events",
+  "type": "WEBHOOK"
+}
+
+### List sources for an unknown tenant - 404 Not Found
+GET {{tenantsUrl}}/{{unknownTenantId}}/sources
+Accept: application/problem+json
+
+### Create another tenant for the isolation check - 201 Created
+# @name createOtherTenant
+POST {{tenantsUrl}}
+Content-Type: application/json
+
+{
+  "name": "OtherCo"
+}
+
+### Retrieve another tenant's source - 404 Not Found
+GET {{tenantsUrl}}/{{createOtherTenant.response.body.$.id}}/sources/{{registerTenantSource.response.body.$.id}}
+Accept: application/problem+json
+
+### Restart the application with the same PostgreSQL database, then send this GET - 200 with the same source
+# Keep this editor open to reuse the captured IDs. If the IDs were cleared,
+# substitute the original IDs or send the original source Location URL.
+GET {{tenantsUrl}}/{{createTenant.response.body.$.id}}/sources/{{registerTenantSource.response.body.$.id}}
+Accept: application/json

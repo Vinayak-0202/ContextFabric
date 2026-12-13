@@ -4,15 +4,19 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 
+import com.contextfabric.tenant.TenantService;
+
 import org.springframework.stereotype.Service;
 
 @Service
 public class SourceService {
 
 	private final SourceRepository repository;
+	private final TenantService tenantService;
 
-	public SourceService(SourceRepository repository) {
+	public SourceService(SourceRepository repository, TenantService tenantService) {
 		this.repository = repository;
+		this.tenantService = tenantService;
 	}
 
 	public SourceResponse register(String tenantId, RegisterSourceRequest request) {
@@ -28,6 +32,7 @@ public class SourceService {
 	}
 
 	public List<SourceResponse> list(String tenantId) {
+		tenantService.requireExistingTenant(tenantId);
 		return repository.findAllByTenantId(tenantId).stream()
 				.sorted(Comparator.comparing(Source::id))
 				.map(SourceService::toResponse)

@@ -13,9 +13,4 @@ public class SourceExceptionHandler {
 		return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, exception.getMessage());
 	}
 
-	@ExceptionHandler(TenantNotFoundException.class)
-	public ProblemDetail handleTenantNotFound(TenantNotFoundException exception) {
-		return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, exception.getMessage());
-	}
-
 }

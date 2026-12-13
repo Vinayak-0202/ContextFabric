@@ -6,17 +6,23 @@ import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
+import com.contextfabric.PostgresTestConfiguration;
+import com.contextfabric.tenant.TenantNotFoundException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @SpringBootTest
+@Import(PostgresTestConfiguration.class)
 class SourceServiceTests {
 
 	@Autowired
@@ -24,6 +30,9 @@ class SourceServiceTests {
 
 	@Autowired
 	private JdbcClient jdbcClient;
+
+	@Autowired
+	private PlatformTransactionManager transactionManager;
 
 	private final String firstTenant = "T-" + UUID.randomUUID();
 	private final String secondTenant = "T-" + UUID.randomUUID();
@@ -73,6 +82,21 @@ class SourceServiceTests {
 		assertThatThrownBy(() -> service.get(secondTenant, source.id()))
 				.isInstanceOf(SourceNotFoundException.class);
 		assertThat(service.list(secondTenant)).isEmpty();
+	}
+
+	@Test
+	void rollsBackEarlierRegistrationWhenLaterRegistrationFails() {
+		String unknownTenant = UUID.randomUUID().toString();
+		RegisterSourceRequest request = new RegisterSourceRequest("CRM", SourceType.REST);
+		TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+
+		assertThatThrownBy(() -> transaction.executeWithoutResult(status -> {
+			SourceResponse first = service.register(firstTenant, request);
+			assertThat(service.get(firstTenant, first.id())).isEqualTo(first);
+			service.register(unknownTenant, request);
+		})).isInstanceOf(TenantNotFoundException.class);
+
+		assertThat(service.list(firstTenant)).isEmpty();
 	}
 
 }

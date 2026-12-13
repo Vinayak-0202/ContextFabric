@@ -2,6 +2,7 @@ package com.contextfabric.source;
 
 import java.util.UUID;
 
+import com.contextfabric.PostgresTestConfiguration;
 import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -10,6 +11,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
@@ -24,6 +26,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest
+@Import(PostgresTestConfiguration.class)
 @AutoConfigureMockMvc
 @Transactional
 class SourceApiTests {
@@ -70,8 +73,15 @@ class SourceApiTests {
 
 	@Test
 	void returnsEmptyListForTenantWithoutSources() throws Exception {
-		mvc.perform(get(sourcesPath(UUID.randomUUID().toString())))
+		mvc.perform(get(sourcesPath(seedTenant())))
 				.andExpect(status().isOk()).andExpect(content().json("[]"));
+	}
+
+	@Test
+	void returnsNotFoundWhenListingSourcesForUnknownTenant() throws Exception {
+		mvc.perform(get(sourcesPath(UUID.randomUUID().toString())))
+				.andExpect(status().isNotFound())
+				.andExpect(jsonPath("$.detail").value("Tenant not found"));
 	}
 
 	@Test

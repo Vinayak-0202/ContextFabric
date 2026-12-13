@@ -5,8 +5,8 @@ A reliable, real-time, multi-tenant data ingestion, processing and context deliv
 ## Requirements
 
 - JDK 21
-- Docker with Docker Compose for local PostgreSQL
-- Internet access on the first build to download Maven and dependencies
+- Docker for integration tests and Docker Compose for local PostgreSQL
+- Internet access on the first build to download Maven, dependencies, and Docker test images
 
 The Maven wrapper is included; a separate Maven installation is unnecessary.
 
@@ -37,7 +37,6 @@ $dbPassword = Read-Host 'ContextFabric PostgreSQL password' -AsSecureString
 $env:CF_DB_PASSWORD = [pscredential]::new('contextfabric', $dbPassword).GetNetworkCredential().Password
 Remove-Variable dbPassword
 docker compose up -d --wait --no-recreate postgres
-.\mvnw.cmd verify
 .\mvnw.cmd spring-boot:run
 ```
 
@@ -59,6 +58,23 @@ java -jar target/contextfabric-0.0.1-SNAPSHOT.jar
 
 The application binds to `127.0.0.1` for local development. `/` returns HTTP 404. If port 8080 is occupied, set `$env:SERVER_PORT = '8081'` before starting the application and use port 8081 in the health check.
 
+## Automated integration tests
+
+Start Docker and run `.\mvnw.cmd verify` from the project root. On Linux or macOS, run `./mvnw verify`. The tests use Testcontainers to start PostgreSQL 17 on a dynamically assigned port. Spring Boot injects the database connection details through `@ServiceConnection`, and Flyway applies the application migrations before tests run. The suite runs independently of Docker Compose and `CF_DB_PASSWORD`.
+
+The suite covers tenant onboarding, source registration and lookup, tenant isolation, ingestion, and worker claim and recovery behavior. Use `.\mvnw.cmd -Dtest=SourceServiceTests test` for concurrent source registration and rollback, or `.\mvnw.cmd "-Dtest=EventWorkRepositoryTests,EventWorkerTests" test` for processing.
+
+## Run the processing worker locally
+
+Scheduling is disabled by default. In PowerShell, enable it before starting ContextFabric.
+
+```powershell
+$env:CONTEXTFABRIC_PROCESSING_ENABLED = 'true'
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\start-local.ps1
+```
+
+Submit an event using [requests/ingestion.http](requests/ingestion.http). The initial POST returns `RECEIVED`. Send the receipt GET again after the worker polls to see `COMPLETED`. An equivalent POST retry returns the current status with the same event ID and original `receivedAt`. Each poll recovers up to 50 expired claims and processes one event. Claims last 30 seconds, with up to three attempts and retry delays of 5 and 10 seconds.
+
 ## Starting structure
 
 - `pom.xml`: Spring Boot 4.2.0, Java 21, dependencies and build configuration.
@@ -68,6 +84,23 @@ The application binds to `127.0.0.1` for local development. `/` returns HTTP 404
 - `learning/PROGRESS.md`: project milestones and learning checkpoints.
 
 Web MVC provides request routing and embedded Tomcat. Validation checks incoming registration requests through `@Valid` and Jakarta constraints. Actuator provides health diagnostics. The test starters supply JUnit and MVC testing support.
+
+## Tenant onboarding
+
+| Method | Endpoint | Success |
+| --- | --- | --- |
+| POST | `/api/v1/tenants` | 201 with `id`, `name`, and a `Location` header |
+| GET | `/api/v1/tenants/{tenantId}` | 200 with `id` and `name` |
+
+```powershell
+$tenantsUrl = 'http://127.0.0.1:8081/api/v1/tenants'
+$tenant = Invoke-RestMethod -Method Post -Uri $tenantsUrl -ContentType 'application/json' -Body '{"name":"RetailCo"}'
+Invoke-RestMethod -Uri "$tenantsUrl/$($tenant.id)"
+```
+
+New tenants receive a server-generated UUID. Use the returned ID when registering sources. A missing, blank, or overlong name returns 400. An unknown tenant ID returns 404. These operations are for local development. Administrator authorization is part of the security milestone.
+
+Open [requests/tenants.http](requests/tenants.http) in VS Code REST Client and send the requests in order. It captures tenant and source IDs from the POST responses, so the checks work without seed data. For the restart check, restart ContextFabric against the same PostgreSQL database and send the final GET. See [Automated integration tests](#automated-integration-tests) for the concurrency and rollback checks.
 
 ## Source registrations
 
@@ -97,7 +130,7 @@ The file uses the standard `.http` extension supported by REST Client. Change `@
 | --- | --- | --- |
 | POST | `/api/v1/tenants/{tenantId}/sources` | 201 with source body and Location header |
 | GET | `/api/v1/tenants/{tenantId}/sources/{sourceId}` | 200 with source body |
-| GET | `/api/v1/tenants/{tenantId}/sources` | 200 with a JSON array; `[]` when empty |
+| GET | `/api/v1/tenants/{tenantId}/sources` | 200 with a JSON array for an existing tenant, including `[]` when empty. Unknown tenants return 404. |
 
 Try the API after starting the application:
 
