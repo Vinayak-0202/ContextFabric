@@ -1,0 +1,723 @@
+{
+  "info": {
+    "name": "ContextFabric | RetailCo cross-source identity",
+    "description": "Run the folders in order against a local ContextFabric instance with scheduling enabled. Wait for the initial receipts to say COMPLETED, run the SQL lookup in docs/RETAILCO_IDENTITY_EXPERIMENT.md, then paste crmSourceCustomerId and commerceSourceCustomerId into the collection variables. Read the baseline context before sending CRM version 2. Use a fresh tenant for a new run.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:8081",
+      "type": "string"
+    },
+    {
+      "key": "retailTenantId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "crmSourceId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "commerceSourceId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "crmInitialEventId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "commerceEventId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "crmSourceCustomerId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "commerceSourceCustomerId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "canonicalCustomerId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "crmUpdateEventId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "retailBaselineContext",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "Seed RetailCo and ingest the initial snapshots",
+      "item": [
+        {
+          "name": "Create RetailCo",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", () => pm.expect(pm.response.code).to.equal(201));",
+                  "if (pm.response.code === 201) {",
+                  "    const body = pm.response.json();",
+                  "    pm.test(\"Response contains a UUID\", () => pm.expect(body.id).to.match(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i));",
+                  "    pm.test(\"Tenant is RetailCo\", () => pm.expect(body.name).to.equal(\"RetailCo\"));",
+                  "    [\"crmSourceId\",\"commerceSourceId\",\"crmInitialEventId\",\"commerceEventId\",\"crmSourceCustomerId\",\"commerceSourceCustomerId\",\"canonicalCustomerId\",\"crmUpdateEventId\",\"retailBaselineContext\"].forEach(key => pm.collectionVariables.set(key, \"\"));",
+                  "    pm.collectionVariables.set(\"retailTenantId\", body.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"RetailCo\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/v1/tenants",
+            "description": "Starts a fresh experiment and resets the saved IDs."
+          }
+        },
+        {
+          "name": "Register CRM",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", () => pm.expect(pm.response.code).to.equal(201));",
+                  "if (pm.response.code === 201) {",
+                  "    const body = pm.response.json();",
+                  "    pm.test(\"Response contains a UUID\", () => pm.expect(body.id).to.match(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i));",
+                  "    pm.collectionVariables.set(\"crmSourceId\", body.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"CRM\",\n  \"type\": \"WEBHOOK\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/v1/tenants/{{retailTenantId}}/sources"
+          }
+        },
+        {
+          "name": "Register Commerce",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", () => pm.expect(pm.response.code).to.equal(201));",
+                  "if (pm.response.code === 201) {",
+                  "    const body = pm.response.json();",
+                  "    pm.test(\"Response contains a UUID\", () => pm.expect(body.id).to.match(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i));",
+                  "    pm.collectionVariables.set(\"commerceSourceId\", body.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Commerce\",\n  \"type\": \"WEBHOOK\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/v1/tenants/{{retailTenantId}}/sources"
+          }
+        },
+        {
+          "name": "Ingest CRM version 1",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Event accepted or replayed\", () => pm.expect([200, 201].includes(pm.response.code)).to.equal(true));",
+                  "if ([200, 201].includes(pm.response.code)) {",
+                  "    const receipt = pm.response.json();",
+                  "    pm.test(\"Receipt has an event UUID\", () => pm.expect(receipt.id).to.match(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i));",
+                  "    pm.test(\"A new event starts in RECEIVED\", () => {",
+                  "        if (pm.response.code === 201) pm.expect(receipt.status).to.equal(\"RECEIVED\");",
+                  "    });",
+                  "    pm.collectionVariables.set(\"crmInitialEventId\", receipt.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"externalEventId\": \"CRM-EVT-001\",\n  \"eventType\": \"customer.created\",\n  \"payload\": {\n    \"customerId\": \"CUS-101\",\n    \"name\": \"Alex Smith\",\n    \"email\": \"alex@example.com\",\n    \"sourceVersion\": 1\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/v1/tenants/{{retailTenantId}}/sources/{{crmSourceId}}/events"
+          }
+        },
+        {
+          "name": "Ingest Commerce version 1",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Event accepted or replayed\", () => pm.expect([200, 201].includes(pm.response.code)).to.equal(true));",
+                  "if ([200, 201].includes(pm.response.code)) {",
+                  "    const receipt = pm.response.json();",
+                  "    pm.test(\"Receipt has an event UUID\", () => pm.expect(receipt.id).to.match(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i));",
+                  "    pm.test(\"A new event starts in RECEIVED\", () => {",
+                  "        if (pm.response.code === 201) pm.expect(receipt.status).to.equal(\"RECEIVED\");",
+                  "    });",
+                  "    pm.collectionVariables.set(\"commerceEventId\", receipt.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"externalEventId\": \"ORD-EVT-001\",\n  \"eventType\": \"customer.created\",\n  \"payload\": {\n    \"customerId\": \"BUY-501\",\n    \"name\": \"Alex S.\",\n    \"email\": \"alex@example.com\",\n    \"sourceVersion\": 1\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/v1/tenants/{{retailTenantId}}/sources/{{commerceSourceId}}/events"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Wait for the initial projections",
+      "item": [
+        {
+          "name": "Check the CRM version 1 receipt",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.expect(pm.response.code).to.equal(200));",
+                  "if (pm.response.code === 200) {",
+                  "    const receipt = pm.response.json();",
+                  "    pm.test(\"Receipt belongs to the submitted event\", () => pm.expect(receipt.id).to.equal(pm.collectionVariables.get(\"crmInitialEventId\")));",
+                  "    pm.test(\"Processing reached COMPLETED. Resend this GET if the event is still pending.\", () =>",
+                  "        pm.expect(receipt.status).to.equal(\"COMPLETED\"));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/tenants/{{retailTenantId}}/sources/{{crmSourceId}}/events/{{crmInitialEventId}}",
+            "description": "Repeat until the response status field is COMPLETED."
+          }
+        },
+        {
+          "name": "Check the Commerce version 1 receipt",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.expect(pm.response.code).to.equal(200));",
+                  "if (pm.response.code === 200) {",
+                  "    const receipt = pm.response.json();",
+                  "    pm.test(\"Receipt belongs to the submitted event\", () => pm.expect(receipt.id).to.equal(pm.collectionVariables.get(\"commerceEventId\")));",
+                  "    pm.test(\"Processing reached COMPLETED. Resend this GET if the event is still pending.\", () =>",
+                  "        pm.expect(receipt.status).to.equal(\"COMPLETED\"));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/tenants/{{retailTenantId}}/sources/{{commerceSourceId}}/events/{{commerceEventId}}",
+            "description": "Repeat until the response status field is COMPLETED. Then run the SQL lookup in docs/RETAILCO_IDENTITY_EXPERIMENT.md and set both source customer ID variables."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Link the two PostgreSQL projections",
+      "item": [
+        {
+          "name": "Read the CRM projection",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.expect(pm.response.code).to.equal(200));",
+                  "if (pm.response.code === 200) {",
+                  "    const customer = pm.response.json();",
+                  "    pm.test(\"Selected CRM projection matches its source and event\", () => {",
+                  "        pm.expect(customer.id).to.equal(pm.collectionVariables.get(\"crmSourceCustomerId\"));",
+                  "        pm.expect(customer.sourceId).to.equal(pm.collectionVariables.get(\"crmSourceId\"));",
+                  "        pm.expect(customer.tenantId).to.equal(pm.collectionVariables.get(\"retailTenantId\"));",
+                  "        pm.expect(customer.externalCustomerId).to.equal(\"CUS-101\");",
+                  "        pm.expect(customer.lastEventId).to.equal(pm.collectionVariables.get(\"crmInitialEventId\"));",
+                  "        pm.expect(customer.sourceVersion).to.equal(1);",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/tenants/{{retailTenantId}}/sources/{{crmSourceId}}/customers/{{crmSourceCustomerId}}",
+            "description": "Set crmSourceCustomerId to the customers.id for CUS-101 from the SQL checkpoint."
+          }
+        },
+        {
+          "name": "Read the Commerce projection",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.expect(pm.response.code).to.equal(200));",
+                  "if (pm.response.code === 200) {",
+                  "    const customer = pm.response.json();",
+                  "    pm.test(\"Selected Commerce projection matches its source and event\", () => {",
+                  "        pm.expect(customer.id).to.equal(pm.collectionVariables.get(\"commerceSourceCustomerId\"));",
+                  "        pm.expect(customer.sourceId).to.equal(pm.collectionVariables.get(\"commerceSourceId\"));",
+                  "        pm.expect(customer.tenantId).to.equal(pm.collectionVariables.get(\"retailTenantId\"));",
+                  "        pm.expect(customer.externalCustomerId).to.equal(\"BUY-501\");",
+                  "        pm.expect(customer.lastEventId).to.equal(pm.collectionVariables.get(\"commerceEventId\"));",
+                  "        pm.expect(customer.sourceVersion).to.equal(1);",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/tenants/{{retailTenantId}}/sources/{{commerceSourceId}}/customers/{{commerceSourceCustomerId}}",
+            "description": "Set commerceSourceCustomerId to the customers.id for BUY-501 from the SQL checkpoint."
+          }
+        },
+        {
+          "name": "Create the canonical customer from CRM",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Canonical customer created or reused\", () => pm.expect([200, 201].includes(pm.response.code)).to.equal(true));",
+                  "if ([200, 201].includes(pm.response.code)) {",
+                  "    const canonical = pm.response.json();",
+                  "    pm.test(\"Group belongs to this tenant\", () => pm.expect(canonical.tenantId).to.equal(pm.collectionVariables.get(\"retailTenantId\")));",
+                  "    pm.test(\"Canonical ID is a UUID\", () => pm.expect(canonical.id).to.match(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i));",
+                  "    pm.collectionVariables.set(\"canonicalCustomerId\", canonical.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sourceCustomerId\": \"{{crmSourceCustomerId}}\",\n  \"evidenceRef\": \"RETAILCO-CASE-001\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/v1/tenants/{{retailTenantId}}/canonical-customers"
+          }
+        },
+        {
+          "name": "Link the Commerce projection",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Commerce linked or reused\", () => pm.expect([200, 201].includes(pm.response.code)).to.equal(true));",
+                  "if ([200, 201].includes(pm.response.code)) {",
+                  "    const link = pm.response.json();",
+                  "    pm.test(\"Confirmed mapping links Commerce to the same canonical customer\", () => {",
+                  "        pm.expect(link.sourceCustomerId).to.equal(pm.collectionVariables.get(\"commerceSourceCustomerId\"));",
+                  "        pm.expect(link.canonicalCustomerId).to.equal(pm.collectionVariables.get(\"canonicalCustomerId\"));",
+                  "        pm.expect(link.evidenceType).to.equal(\"MANUAL_CONFIRMED\");",
+                  "        pm.expect(link.evidenceRef).to.equal(\"RETAILCO-CASE-001\");",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"evidenceRef\": \"RETAILCO-CASE-001\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/v1/tenants/{{retailTenantId}}/canonical-customers/{{canonicalCustomerId}}/identities/{{commerceSourceCustomerId}}"
+          }
+        },
+        {
+          "name": "Save the canonical context before the update",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.expect(pm.response.code).to.equal(200));",
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    const crm = body.identities.find(identity => identity.sourceId === pm.collectionVariables.get(\"crmSourceId\"));",
+                  "    const commerce = body.identities.find(identity => identity.sourceId === pm.collectionVariables.get(\"commerceSourceId\"));",
+                  "    pm.test(\"Both projections belong to this canonical customer\", () => {",
+                  "        pm.expect(body.tenantId).to.equal(pm.collectionVariables.get(\"retailTenantId\"));",
+                  "        pm.expect(body.canonicalCustomerId).to.equal(pm.collectionVariables.get(\"canonicalCustomerId\"));",
+                  "        pm.expect(body.identities.length).to.equal(2);",
+                  "        pm.expect(crm.sourceCustomerId).to.equal(pm.collectionVariables.get(\"crmSourceCustomerId\"));",
+                  "        pm.expect(commerce.sourceCustomerId).to.equal(pm.collectionVariables.get(\"commerceSourceCustomerId\"));",
+                  "    });",
+                  "    pm.test(\"CRM shows version 1 and the expected provenance\", () => {",
+                  "        pm.expect(crm.externalCustomerId).to.equal(\"CUS-101\");",
+                  "        pm.expect(crm.name).to.equal(\"Alex Smith\");",
+                  "        pm.expect(crm.email).to.equal(\"alex@example.com\");",
+                  "        pm.expect(crm.sourceVersion).to.equal(1);",
+                  "        pm.expect(crm.lastEventId).to.equal(pm.collectionVariables.get(\"crmInitialEventId\"));",
+                  "        pm.expect(Number.isFinite(Date.parse(crm.updatedAt))).to.equal(true);",
+                  "        pm.expect(Number.isFinite(Date.parse(crm.linkedAt))).to.equal(true);",
+                  "    });",
+                  "    pm.test(\"Commerce shows version 1 and its original event\", () => {",
+                  "        pm.expect(commerce.externalCustomerId).to.equal(\"BUY-501\");",
+                  "        pm.expect(commerce.name).to.equal(\"Alex S.\");",
+                  "        pm.expect(commerce.email).to.equal(\"alex@example.com\");",
+                  "        pm.expect(commerce.sourceVersion).to.equal(1);",
+                  "        pm.expect(commerce.lastEventId).to.equal(pm.collectionVariables.get(\"commerceEventId\"));",
+                  "        pm.expect(Number.isFinite(Date.parse(commerce.updatedAt))).to.equal(true);",
+                  "        pm.expect(Number.isFinite(Date.parse(commerce.linkedAt))).to.equal(true);",
+                  "    });",
+                  "    pm.collectionVariables.set(\"retailBaselineContext\", JSON.stringify(body));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/tenants/{{retailTenantId}}/canonical-customers/{{canonicalCustomerId}}",
+            "description": "Run this before sending CRM version 2. The tests save the baseline context for the final comparison."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Update CRM and verify canonical context",
+      "item": [
+        {
+          "name": "Ingest CRM version 2",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Event accepted or replayed\", () => pm.expect([200, 201].includes(pm.response.code)).to.equal(true));",
+                  "if ([200, 201].includes(pm.response.code)) {",
+                  "    const receipt = pm.response.json();",
+                  "    pm.test(\"Receipt has an event UUID\", () => pm.expect(receipt.id).to.match(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i));",
+                  "    pm.test(\"A new event starts in RECEIVED\", () => {",
+                  "        if (pm.response.code === 201) pm.expect(receipt.status).to.equal(\"RECEIVED\");",
+                  "    });",
+                  "    pm.collectionVariables.set(\"crmUpdateEventId\", receipt.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"externalEventId\": \"CRM-EVT-002\",\n  \"eventType\": \"customer.updated\",\n  \"payload\": {\n    \"customerId\": \"CUS-101\",\n    \"name\": \"Alex Johnson\",\n    \"email\": \"alex.new@example.com\",\n    \"sourceVersion\": 2\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/v1/tenants/{{retailTenantId}}/sources/{{crmSourceId}}/events"
+          }
+        },
+        {
+          "name": "Check the CRM version 2 receipt",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.expect(pm.response.code).to.equal(200));",
+                  "if (pm.response.code === 200) {",
+                  "    const receipt = pm.response.json();",
+                  "    pm.test(\"Receipt belongs to the submitted event\", () => pm.expect(receipt.id).to.equal(pm.collectionVariables.get(\"crmUpdateEventId\")));",
+                  "    pm.test(\"Processing reached COMPLETED. Resend this GET if the event is still pending.\", () =>",
+                  "        pm.expect(receipt.status).to.equal(\"COMPLETED\"));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/tenants/{{retailTenantId}}/sources/{{crmSourceId}}/events/{{crmUpdateEventId}}",
+            "description": "Repeat until the response status field is COMPLETED."
+          }
+        },
+        {
+          "name": "Compare canonical context after the CRM update",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.expect(pm.response.code).to.equal(200));",
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    const crm = body.identities.find(identity => identity.sourceId === pm.collectionVariables.get(\"crmSourceId\"));",
+                  "    const commerce = body.identities.find(identity => identity.sourceId === pm.collectionVariables.get(\"commerceSourceId\"));",
+                  "    pm.test(\"Both projections belong to this canonical customer\", () => {",
+                  "        pm.expect(body.tenantId).to.equal(pm.collectionVariables.get(\"retailTenantId\"));",
+                  "        pm.expect(body.canonicalCustomerId).to.equal(pm.collectionVariables.get(\"canonicalCustomerId\"));",
+                  "        pm.expect(body.identities.length).to.equal(2);",
+                  "        pm.expect(crm.sourceCustomerId).to.equal(pm.collectionVariables.get(\"crmSourceCustomerId\"));",
+                  "        pm.expect(commerce.sourceCustomerId).to.equal(pm.collectionVariables.get(\"commerceSourceCustomerId\"));",
+                  "    });",
+                  "    pm.test(\"CRM shows version 2 and the expected provenance\", () => {",
+                  "        pm.expect(crm.externalCustomerId).to.equal(\"CUS-101\");",
+                  "        pm.expect(crm.name).to.equal(\"Alex Johnson\");",
+                  "        pm.expect(crm.email).to.equal(\"alex.new@example.com\");",
+                  "        pm.expect(crm.sourceVersion).to.equal(2);",
+                  "        pm.expect(crm.lastEventId).to.equal(pm.collectionVariables.get(\"crmUpdateEventId\"));",
+                  "        pm.expect(Number.isFinite(Date.parse(crm.updatedAt))).to.equal(true);",
+                  "        pm.expect(Number.isFinite(Date.parse(crm.linkedAt))).to.equal(true);",
+                  "    });",
+                  "    pm.test(\"Commerce shows version 1 and its original event\", () => {",
+                  "        pm.expect(commerce.externalCustomerId).to.equal(\"BUY-501\");",
+                  "        pm.expect(commerce.name).to.equal(\"Alex S.\");",
+                  "        pm.expect(commerce.email).to.equal(\"alex@example.com\");",
+                  "        pm.expect(commerce.sourceVersion).to.equal(1);",
+                  "        pm.expect(commerce.lastEventId).to.equal(pm.collectionVariables.get(\"commerceEventId\"));",
+                  "        pm.expect(Number.isFinite(Date.parse(commerce.updatedAt))).to.equal(true);",
+                  "        pm.expect(Number.isFinite(Date.parse(commerce.linkedAt))).to.equal(true);",
+                  "    });",
+                  "    pm.test(\"CRM membership stays fixed and Commerce is unchanged from the baseline\", () => {",
+                  "        const baseline = JSON.parse(pm.collectionVariables.get(\"retailBaselineContext\"));",
+                  "        const baselineCrm = baseline.identities.find(identity => identity.sourceId === crm.sourceId);",
+                  "        const baselineCommerce = baseline.identities.find(identity => identity.sourceId === commerce.sourceId);",
+                  "        pm.expect(body.canonicalCustomerId).to.equal(baseline.canonicalCustomerId);",
+                  "        pm.expect(crm.linkedAt).to.equal(baselineCrm.linkedAt);",
+                  "        pm.expect(Date.parse(crm.updatedAt) > Date.parse(baselineCrm.updatedAt)).to.equal(true);",
+                  "        pm.expect(commerce).to.deep.equal(baselineCommerce);",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/tenants/{{retailTenantId}}/canonical-customers/{{canonicalCustomerId}}"
+          }
+        }
+      ]
+    }
+  ]
+}

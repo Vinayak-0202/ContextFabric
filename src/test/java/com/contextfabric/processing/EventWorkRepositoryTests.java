@@ -23,7 +23,7 @@ import static com.contextfabric.processing.EventWorkRepository.PROCESSING_FAILED
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-@SpringBootTest
+@SpringBootTest(properties = "contextfabric.processing.enabled=false")
 @Import(PostgresTestConfiguration.class)
 class EventWorkRepositoryTests {
 

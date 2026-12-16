@@ -1,0 +1,121 @@
+# Open in VS Code REST Client (humao.rest-client). Set the four IDs below.
+# Start the current local app with scheduling enabled. See docs/RETAILCO_IDENTITY_EXPERIMENT.md for sample data.
+# Update event IDs and versions when using different fixtures. For visible activity, link each source customer first.
+@baseUrl = http://127.0.0.1:8081
+@retailTenantId = REPLACE_WITH_RETAILCO_TENANT_ID
+@commerceSourceId = REPLACE_WITH_COMMERCE_SOURCE_UUID
+@supportSourceId = REPLACE_WITH_SUPPORT_SOURCE_UUID
+@canonicalCustomerId = REPLACE_WITH_CANONICAL_CUSTOMER_UUID
+@orderId = ORD-501
+@commerceCustomerId = BUY-501
+@ticketId = SUP-201
+@supportCustomerId = CONTACT-902
+@orderCreateExternalEventId = ORDER-EVT-001
+@orderUpdateExternalEventId = ORDER-EVT-002
+@ticketCreateExternalEventId = SUP-EVT-001
+@ticketUpdateExternalEventId = SUP-EVT-002
+
+### Submit order.created - 201 Created, or 200 for an equivalent retry
+# Each event carries a complete snapshot.
+# @name createOrder
+POST {{baseUrl}}/api/v1/tenants/{{retailTenantId}}/sources/{{commerceSourceId}}/events
+Accept: application/json
+Content-Type: application/json
+
+{
+  "externalEventId": "{{orderCreateExternalEventId}}",
+  "eventType": "order.created",
+  "payload": {
+    "orderId": "{{orderId}}",
+    "customerId": "{{commerceCustomerId}}",
+    "amountMinor": 450000,
+    "currency": "INR",
+    "status": "CREATED",
+    "sourceVersion": 1
+  }
+}
+
+### Check order creation receipt - 200 OK; wait for COMPLETED
+# Repeat this GET until the receipt body's status is COMPLETED.
+GET {{baseUrl}}/api/v1/tenants/{{retailTenantId}}/sources/{{commerceSourceId}}/events/{{createOrder.response.body.$.id}}
+Accept: application/json
+
+### Submit order.updated - 201 Created, or 200 for an equivalent retry
+# Each event carries a complete snapshot.
+# @name updateOrder
+POST {{baseUrl}}/api/v1/tenants/{{retailTenantId}}/sources/{{commerceSourceId}}/events
+Accept: application/json
+Content-Type: application/json
+
+{
+  "externalEventId": "{{orderUpdateExternalEventId}}",
+  "eventType": "order.updated",
+  "payload": {
+    "orderId": "{{orderId}}",
+    "customerId": "{{commerceCustomerId}}",
+    "amountMinor": 450000,
+    "currency": "INR",
+    "status": "PAID",
+    "sourceVersion": 2
+  }
+}
+
+### Check order update receipt - 200 OK; wait for COMPLETED
+# Repeat this GET until the receipt body's status is COMPLETED.
+GET {{baseUrl}}/api/v1/tenants/{{retailTenantId}}/sources/{{commerceSourceId}}/events/{{updateOrder.response.body.$.id}}
+Accept: application/json
+
+### Submit ticket.created - 201 Created, or 200 for an equivalent retry
+# Each event carries a complete snapshot.
+# @name createTicket
+POST {{baseUrl}}/api/v1/tenants/{{retailTenantId}}/sources/{{supportSourceId}}/events
+Accept: application/json
+Content-Type: application/json
+
+{
+  "externalEventId": "{{ticketCreateExternalEventId}}",
+  "eventType": "ticket.created",
+  "payload": {
+    "ticketId": "{{ticketId}}",
+    "customerId": "{{supportCustomerId}}",
+    "subject": "Order not delivered",
+    "priority": "HIGH",
+    "status": "OPEN",
+    "sourceVersion": 1
+  }
+}
+
+### Check ticket creation receipt - 200 OK; wait for COMPLETED
+# Repeat this GET until the receipt body's status is COMPLETED.
+GET {{baseUrl}}/api/v1/tenants/{{retailTenantId}}/sources/{{supportSourceId}}/events/{{createTicket.response.body.$.id}}
+Accept: application/json
+
+### Submit ticket.updated - 201 Created, or 200 for an equivalent retry
+# Each event carries a complete snapshot.
+# @name updateTicket
+POST {{baseUrl}}/api/v1/tenants/{{retailTenantId}}/sources/{{supportSourceId}}/events
+Accept: application/json
+Content-Type: application/json
+
+{
+  "externalEventId": "{{ticketUpdateExternalEventId}}",
+  "eventType": "ticket.updated",
+  "payload": {
+    "ticketId": "{{ticketId}}",
+    "customerId": "{{supportCustomerId}}",
+    "subject": "Order not delivered",
+    "priority": "HIGH",
+    "status": "RESOLVED",
+    "sourceVersion": 2
+  }
+}
+
+### Check ticket update receipt - 200 OK; wait for COMPLETED
+# Repeat this GET until the receipt body's status is COMPLETED.
+GET {{baseUrl}}/api/v1/tenants/{{retailTenantId}}/sources/{{supportSourceId}}/events/{{updateTicket.response.body.$.id}}
+Accept: application/json
+
+### Get unified customer context - 200 OK
+# Look for the order and ticket under their own source IDs. Unlinked activity stays absent from this response.
+GET {{baseUrl}}/api/v1/tenants/{{retailTenantId}}/canonical-customers/{{canonicalCustomerId}}/context
+Accept: application/json

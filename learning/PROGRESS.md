@@ -99,3 +99,17 @@ Review the source registration feature below, then practice tracing a request th
 - Wired `SourceService` to `SourceRepository`. Source registration, retrieval, and listing now use PostgreSQL. A registration for an unknown tenant returns HTTP 404.
 - Maven verification passed all 22 tests against local PostgreSQL, including HTTP contract tests, tenant isolation, unknown-tenant registration, and concurrent writes.
 - Confirmed `T-001` and `T-002` exist for the manual API requests. The tenant onboarding API and application restart smoke test are pending.
+
+## 2026-12-16 — Order and ticket snapshots and unified customer context
+
+- Routed customer, order, and ticket snapshots through one worker. Entity handlers validate full snapshots, and the worker handles invalid business events under its existing retry policy.
+- Used source-scoped projection keys and guarded upserts. A newer snapshot updates the same internal UUID, an older or identical snapshot keeps the current provenance, and different content at the same version triggers a business failure.
+- Queried identities, orders, and tickets separately in one read-only Repeatable Read transaction. Activity can arrive before a customer or mapping and become visible when a same-source customer joins the canonical identity.
+- Preserved a fractional digit when serializing decimal values in the range relevant to 64-bit integer validation. An exponent-form value such as `2e0` can otherwise come back from JSONB as the integer `2`. [PostgreSQL JSON types](https://www.postgresql.org/docs/17/datatype-json.html)
+
+### Practice and interview questions
+
+1. Explain how PostgreSQL's guarded upsert and row lock make it safe to compare equal-version snapshots under concurrent delivery.
+2. Sketch the rows produced by joining two orders and three tickets in one query. Explain how separate queries and Repeatable Read work together here.
+3. Trace what happens if the lease expires after the projection write but before completion. Which write is rolled back, and how can the next worker resume?
+4. Add a contract case for a 301-character ticket subject in `UnifiedCustomerContextTests` and show that its receipt reaches `RETRY_WAIT`.

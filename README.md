@@ -62,7 +62,7 @@ The application binds to `127.0.0.1` for local development. `/` returns HTTP 404
 
 Start Docker and run `.\mvnw.cmd verify` from the project root. On Linux or macOS, run `./mvnw verify`. The tests use Testcontainers to start PostgreSQL 17 on a dynamically assigned port. Spring Boot injects the database connection details through `@ServiceConnection`, and Flyway applies the application migrations before tests run. The suite runs independently of Docker Compose and `CF_DB_PASSWORD`.
 
-The suite covers tenant onboarding, source registration and lookup, tenant isolation, ingestion, and worker claim and recovery behavior. Use `.\mvnw.cmd -Dtest=SourceServiceTests test` for concurrent source registration and rollback, or `.\mvnw.cmd "-Dtest=EventWorkRepositoryTests,EventWorkerTests" test` for processing.
+The suite covers tenant onboarding, source registration and lookup, tenant isolation, ingestion, customer projection, and worker claim and recovery behavior. Use `.\mvnw.cmd -Dtest=SourceServiceTests test` for concurrent source registration and rollback, or `.\mvnw.cmd "-Dtest=EventWorkRepositoryTests,EventWorkerTests,CustomerProjectionTests" test` for processing.
 
 ## Run the processing worker locally
 
@@ -74,6 +74,32 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\start-local.ps1
 ```
 
 Submit an event using [requests/ingestion.http](requests/ingestion.http). The initial POST returns `RECEIVED`. Send the receipt GET again after the worker polls to see `COMPLETED`. An equivalent POST retry returns the current status with the same event ID and original `receivedAt`. Each poll recovers up to 50 expired claims and processes one event. Claims last 30 seconds, with up to three attempts and retry delays of 5 and 10 seconds.
+
+The worker accepts `customer.created` and `customer.updated` as full snapshots. Send nonblank strings for `customerId` (up to 200 characters), `name` (200), and `email` (320), plus a positive 64-bit JSON integer `sourceVersion`. Increase the version for changes from the same source. Use a fresh external event ID for each snapshot.
+
+Newer snapshots update the source-scoped customer, its last applied event reference, and `updated_at`. The original `created_at` stays fixed. Older snapshots and identical snapshots at the same version complete without changing the customer. Conflicting content at the same version, invalid payloads, and unsupported event types follow the worker's retry policy.
+
+## Cross-source customer context
+
+The identity API links existing customer projections within a tenant. Use the internal customer UUID from the `customers` table. Each write requires a confirmed match and a non-sensitive `evidenceRef` of up to 200 characters, such as `CASE-001`.
+
+All paths below start with `/api/v1/tenants/{tenantId}`.
+
+| Method and path | Request body | Result |
+| --- | --- | --- |
+| `GET /sources/{sourceId}/customers/{customerId}` | | `200` with the source projection |
+| `POST /canonical-customers` | `{"sourceCustomerId":"<uuid>","evidenceRef":"CASE-001"}` | `201` with the canonical customer and its `Location`, or `200` with the existing group |
+| `PUT /canonical-customers/{canonicalId}/identities/{sourceCustomerId}` | `{"evidenceRef":"CASE-002"}` | `201` for a new link, `200` for a repeated link to the same group, or `409` for conflicting membership |
+| `GET /canonical-customers/{canonicalId}` | | `200` with the current linked projections ordered by source UUID and customer UUID |
+| `GET /canonical-customers/{canonicalId}/context` | | `200` with linked identities and up to 20 recent orders and 20 recent support tickets |
+
+To combine CRM and commerce records, create a group from the CRM projection, then link the commerce projection using the returned canonical `id`. The context response includes each source's profile fields, source version, last applied event, `updatedAt`, and `linkedAt`. Repeated requests preserve the original link evidence. Missing and wrong-tenant resources return `404`. The endpoints are for local development.
+
+Submit `order.created`, `order.updated`, `ticket.created`, and `ticket.updated` through the same ingestion API. Send the complete current snapshot with each event. The unified context resolves activity through a linked customer from the activity's own source. Orders and tickets each use newest-update-first ordering with an internal UUID tie-breaker. The `ordersHasMore` and `ticketsHasMore` flags indicate whether each preview was truncated.
+
+Use the [business context Postman collection](requests/business-context.postman_collection.json) or [VS Code REST Client requests](requests/business-context.http) for the order and ticket events, their receipts, and unified context. The [RetailCo lab collection](requests/retailco-business-lab.postman_collection.json) walks through all eight steps using an existing CRM and Commerce baseline. Follow the [RetailCo experiment guide](docs/RETAILCO_IDENTITY_EXPERIMENT.md#run-the-eight-step-postman-lab) for the setup and SQL checkpoints.
+
+For a fresh setup, the [Shopify.co Postman collection](requests/shopify-unified-context.postman_collection.json) starts at tenant registration and verifies the final unified context. The [Shopify.co guide](docs/SHOPIFY_UNIFIED_CONTEXT.md) lists all 22 requests and explains the customer, order, and ticket processing flow.
 
 ## Starting structure
 

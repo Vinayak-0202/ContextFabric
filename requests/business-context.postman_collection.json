@@ -1,0 +1,455 @@
+{
+  "info": {
+    "name": "ContextFabric | Orders, support tickets, and unified context",
+    "description": "Set retailTenantId, commerceSourceId, supportSourceId, and canonicalCustomerId in collection variables. For linked activity in context, use a canonical customer linked to the source projections for the two external customer IDs. Edit fixture IDs and snapshot versions when targeting different data. Run each POST and its receipt request before proceeding. See docs/RETAILCO_IDENTITY_EXPERIMENT.md for a guided setup.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:8081",
+      "type": "string"
+    },
+    {
+      "key": "retailTenantId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "commerceSourceId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "supportSourceId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "canonicalCustomerId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "orderId",
+      "value": "ORD-501",
+      "type": "string"
+    },
+    {
+      "key": "commerceCustomerId",
+      "value": "BUY-501",
+      "type": "string"
+    },
+    {
+      "key": "ticketId",
+      "value": "SUP-201",
+      "type": "string"
+    },
+    {
+      "key": "supportCustomerId",
+      "value": "CONTACT-902",
+      "type": "string"
+    },
+    {
+      "key": "orderCreateExternalEventId",
+      "value": "ORDER-EVT-001",
+      "type": "string"
+    },
+    {
+      "key": "orderUpdateExternalEventId",
+      "value": "ORDER-EVT-002",
+      "type": "string"
+    },
+    {
+      "key": "ticketCreateExternalEventId",
+      "value": "SUP-EVT-001",
+      "type": "string"
+    },
+    {
+      "key": "ticketUpdateExternalEventId",
+      "value": "SUP-EVT-002",
+      "type": "string"
+    },
+    {
+      "key": "orderCreateReceiptId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "orderUpdateReceiptId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "ticketCreateReceiptId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "ticketUpdateReceiptId",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "Order snapshots",
+      "description": "Use the Commerce source UUID.",
+      "item": [
+        {
+          "name": "Submit order.created",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Event accepted\", () => pm.expect(pm.response.code).to.be.oneOf([200, 201]));",
+                  "if (pm.response.code === 200 || pm.response.code === 201) {",
+                  "    const body = pm.response.json();",
+                  "    pm.test(\"Receipt is for this event\", () => {",
+                  "        pm.expect(body.eventType).to.equal(\"order.created\");",
+                  "        pm.expect(body.externalEventId).to.equal(pm.variables.replaceIn(\"{{orderCreateExternalEventId}}\"));",
+                  "        pm.expect(body.id).to.match(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i);",
+                  "    });",
+                  "    pm.collectionVariables.set(\"orderCreateReceiptId\", body.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/tenants/{{retailTenantId}}/sources/{{commerceSourceId}}/events",
+            "description": "Send the complete initial snapshot.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"externalEventId\": \"{{orderCreateExternalEventId}}\",\n  \"eventType\": \"order.created\",\n  \"payload\": {\n    \"orderId\": \"{{orderId}}\",\n    \"customerId\": \"{{commerceCustomerId}}\",\n    \"amountMinor\": 450000,\n    \"currency\": \"INR\",\n    \"status\": \"CREATED\",\n    \"sourceVersion\": 1\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Check order creation receipt",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Receipt found\", () => pm.expect(pm.response.code).to.equal(200));",
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    pm.test(\"Receipt UUID matches\", () => pm.expect(body.id).to.equal(pm.collectionVariables.get(\"orderCreateReceiptId\")));",
+                  "    pm.test(\"Processing completed\", () => pm.expect(body.status).to.equal(\"COMPLETED\"));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/tenants/{{retailTenantId}}/sources/{{commerceSourceId}}/events/{{orderCreateReceiptId}}",
+            "description": "Resend until the response body has status COMPLETED before continuing. A 200 response only means the receipt exists."
+          }
+        },
+        {
+          "name": "Submit order.updated",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Event accepted\", () => pm.expect(pm.response.code).to.be.oneOf([200, 201]));",
+                  "if (pm.response.code === 200 || pm.response.code === 201) {",
+                  "    const body = pm.response.json();",
+                  "    pm.test(\"Receipt is for this event\", () => {",
+                  "        pm.expect(body.eventType).to.equal(\"order.updated\");",
+                  "        pm.expect(body.externalEventId).to.equal(pm.variables.replaceIn(\"{{orderUpdateExternalEventId}}\"));",
+                  "        pm.expect(body.id).to.match(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i);",
+                  "    });",
+                  "    pm.collectionVariables.set(\"orderUpdateReceiptId\", body.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/tenants/{{retailTenantId}}/sources/{{commerceSourceId}}/events",
+            "description": "Send a complete newer snapshot for the same order with a distinct event ID.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"externalEventId\": \"{{orderUpdateExternalEventId}}\",\n  \"eventType\": \"order.updated\",\n  \"payload\": {\n    \"orderId\": \"{{orderId}}\",\n    \"customerId\": \"{{commerceCustomerId}}\",\n    \"amountMinor\": 450000,\n    \"currency\": \"INR\",\n    \"status\": \"PAID\",\n    \"sourceVersion\": 2\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Check order update receipt",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Receipt found\", () => pm.expect(pm.response.code).to.equal(200));",
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    pm.test(\"Receipt UUID matches\", () => pm.expect(body.id).to.equal(pm.collectionVariables.get(\"orderUpdateReceiptId\")));",
+                  "    pm.test(\"Processing completed\", () => pm.expect(body.status).to.equal(\"COMPLETED\"));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/tenants/{{retailTenantId}}/sources/{{commerceSourceId}}/events/{{orderUpdateReceiptId}}",
+            "description": "Resend until the response body has status COMPLETED before continuing. A 200 response only means the receipt exists."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Support ticket snapshots",
+      "description": "Use the Support source UUID.",
+      "item": [
+        {
+          "name": "Submit ticket.created",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Event accepted\", () => pm.expect(pm.response.code).to.be.oneOf([200, 201]));",
+                  "if (pm.response.code === 200 || pm.response.code === 201) {",
+                  "    const body = pm.response.json();",
+                  "    pm.test(\"Receipt is for this event\", () => {",
+                  "        pm.expect(body.eventType).to.equal(\"ticket.created\");",
+                  "        pm.expect(body.externalEventId).to.equal(pm.variables.replaceIn(\"{{ticketCreateExternalEventId}}\"));",
+                  "        pm.expect(body.id).to.match(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i);",
+                  "    });",
+                  "    pm.collectionVariables.set(\"ticketCreateReceiptId\", body.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/tenants/{{retailTenantId}}/sources/{{supportSourceId}}/events",
+            "description": "Send the complete initial snapshot.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"externalEventId\": \"{{ticketCreateExternalEventId}}\",\n  \"eventType\": \"ticket.created\",\n  \"payload\": {\n    \"ticketId\": \"{{ticketId}}\",\n    \"customerId\": \"{{supportCustomerId}}\",\n    \"subject\": \"Order not delivered\",\n    \"priority\": \"HIGH\",\n    \"status\": \"OPEN\",\n    \"sourceVersion\": 1\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Check ticket creation receipt",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Receipt found\", () => pm.expect(pm.response.code).to.equal(200));",
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    pm.test(\"Receipt UUID matches\", () => pm.expect(body.id).to.equal(pm.collectionVariables.get(\"ticketCreateReceiptId\")));",
+                  "    pm.test(\"Processing completed\", () => pm.expect(body.status).to.equal(\"COMPLETED\"));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/tenants/{{retailTenantId}}/sources/{{supportSourceId}}/events/{{ticketCreateReceiptId}}",
+            "description": "Resend until the response body has status COMPLETED before continuing. A 200 response only means the receipt exists."
+          }
+        },
+        {
+          "name": "Submit ticket.updated",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Event accepted\", () => pm.expect(pm.response.code).to.be.oneOf([200, 201]));",
+                  "if (pm.response.code === 200 || pm.response.code === 201) {",
+                  "    const body = pm.response.json();",
+                  "    pm.test(\"Receipt is for this event\", () => {",
+                  "        pm.expect(body.eventType).to.equal(\"ticket.updated\");",
+                  "        pm.expect(body.externalEventId).to.equal(pm.variables.replaceIn(\"{{ticketUpdateExternalEventId}}\"));",
+                  "        pm.expect(body.id).to.match(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i);",
+                  "    });",
+                  "    pm.collectionVariables.set(\"ticketUpdateReceiptId\", body.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/tenants/{{retailTenantId}}/sources/{{supportSourceId}}/events",
+            "description": "Send a complete newer snapshot for the same ticket with a distinct event ID.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"externalEventId\": \"{{ticketUpdateExternalEventId}}\",\n  \"eventType\": \"ticket.updated\",\n  \"payload\": {\n    \"ticketId\": \"{{ticketId}}\",\n    \"customerId\": \"{{supportCustomerId}}\",\n    \"subject\": \"Order not delivered\",\n    \"priority\": \"HIGH\",\n    \"status\": \"RESOLVED\",\n    \"sourceVersion\": 2\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Check ticket update receipt",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Receipt found\", () => pm.expect(pm.response.code).to.equal(200));",
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    pm.test(\"Receipt UUID matches\", () => pm.expect(body.id).to.equal(pm.collectionVariables.get(\"ticketUpdateReceiptId\")));",
+                  "    pm.test(\"Processing completed\", () => pm.expect(body.status).to.equal(\"COMPLETED\"));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/tenants/{{retailTenantId}}/sources/{{supportSourceId}}/events/{{ticketUpdateReceiptId}}",
+            "description": "Resend until the response body has status COMPLETED before continuing. A 200 response only means the receipt exists."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Get unified customer context",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Context found\", () => pm.expect(pm.response.code).to.equal(200));",
+              "if (pm.response.code === 200) {",
+              "    const body = pm.response.json();",
+              "    pm.test(\"Canonical customer and tenant match\", () => {",
+              "        pm.expect(body.canonicalCustomerId).to.equal(pm.collectionVariables.get(\"canonicalCustomerId\"));",
+              "        pm.expect(body.tenantId).to.equal(pm.collectionVariables.get(\"retailTenantId\"));",
+              "    });",
+              "    pm.test(\"Unified response includes identities and bounded activity\", () => {",
+              "        pm.expect(Array.isArray(body.identities)).to.equal(true);",
+              "        pm.expect(Array.isArray(body.orders) && body.orders.length <= 20).to.equal(true);",
+              "        pm.expect(Array.isArray(body.tickets) && body.tickets.length <= 20).to.equal(true);",
+              "        pm.expect(typeof body.ordersHasMore).to.equal(\"boolean\");",
+              "        pm.expect(typeof body.ticketsHasMore).to.equal(\"boolean\");",
+              "    });",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/tenants/{{retailTenantId}}/canonical-customers/{{canonicalCustomerId}}/context",
+        "description": "Check linked identities and recent source-scoped activity. Both activity previews are capped at 20."
+      }
+    }
+  ]
+}

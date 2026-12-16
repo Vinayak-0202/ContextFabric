@@ -1,8 +1,8 @@
 # ContextFabric — Project Journal
 
-**Last updated:** 2026-12-11
+**Last updated:** 2026-12-17
 
-**Current milestone:** M3b — PostgreSQL-backed event processing and lease recovery.
+**Current milestone:** M6 reviewed. M7a begins with a pull-based CRM connector.
 
 This is the living project record. Keep it at `docs/PROJECT_JOURNAL.md` in the repository and update it in the same commit as each completed milestone. Keep mentorship instructions in `AGENTS.md`. Do not store credentials, tokens, real customer data, or personal information here.
 
@@ -208,3 +208,177 @@ References: https://www.postgresql.org/docs/17/sql-insert.html ; https://www.pos
 ### Review exercise
 
 Hold the first ready row locked in one session and claim work in another. Explain why the second worker can claim the next row and what happens if the first session rolls back. Then trace a crash after a processor performs a side effect and before it records completion. Which writes would you make idempotent in a real processor?
+
+## 2026-12-13 — Day 14: normalization and transactional processing
+
+### M3b review evidence
+
+- Inspected ContextFabric(2).zip production code, V3, POM, application properties, processing tests and eight archived Surefire XML reports. The reports total 59 tests, 0 failures, 0 errors, 0 skipped: application 1, ingestion 17, worker 4, work repository 7, source repository 1, source API 19, source service 3, tenant API 7. Prior-run evidence only; no independent Maven/Docker rerun or quiz score verified today.
+- `ProcessingScheduler.poll()` recovers at most 50 expired leases, then invokes `EventWorker.runOnce()` for one event; fixed delay 1000 ms after the entire invocation. `@EnableScheduling` is present. `contextfabric.processing.enabled=true` is currently the default in application.properties; no explicit scheduler-disable override was found in submitted test sources or Surefire system properties. Set default false and enable explicitly for manual runs; verify tests cannot race the scheduler.
+- `JdbcEventWorkRepository` claims through one CTE UPDATE RETURNING with SKIP LOCKED; attempt_count increments, lease is 30 seconds; completion/failure fence by id, status, attempt and live lease. Recovery is bounded and uses the same failure transition. `RetryPolicy` has 3 total attempts and linear delay 5 * attempt_count seconds (5, 10, terminal on 3). This supersedes the earlier illustrative 2/4-second policy.
+- Worker calls synthetic no-op processor outside claim transaction and marks completion separately; its completion-write-failure test verifies that the claim remains recoverable. Real side effects must be atomic with fenced completion. Tests cover competing claim rollback, expired leases, stale attempts, dead-letter, safe error codes and receipt lifecycle. The 100 distinct events / eight workers test is not present; add it. Manual packaged upgrade and recovery success is journal-reported, not rerun here.
+- Archive still contains .env, .git and build output. Do not share secrets or repository metadata; no credential values inspected or recorded here.
+- M3b accepted for learning, not production readiness. Older quiz scores in historical journal are retained as historical entries, not independently verified in this review.
+
+### Decisions — implemented M3b and proposed M5a
+
+| ID | Status | Decision and rationale |
+|---|---|---|
+| D023 | Implemented | PostgreSQL-backed queue with V3 state, available_at, attempt_count, lease_until, completed_at and partial indexes; one atomic claim per worker call. |
+| D024 | Implemented | Attempt count is a monotonic ownership token; completion/failure require PROCESSING, matching attempt and live lease. Recovery uses bounded SKIP LOCKED batches. |
+| D025 | Implemented | Three attempts, 30-second leases, linear 5/10-second retry delays, allowlisted error codes. |
+| D026 | Implemented | One fixed-delay poll per instance, recovery up to 50 and processing one event per poll. Scheduling is disabled by default and in manual-worker tests. |
+| D027 | Implemented | Receipt identity/timestamp stable, status mutable on GET and equivalent POST retry. |
+| D028 | Implemented | Commit the claim before the short database transaction that writes the customer and conditionally completes the event. An expired lease or superseded attempt rolls back the customer write. |
+| D029 | Implemented | Normalize full CRM snapshots from `customer.created` and `customer.updated`. Customer identity is `(tenant_id, source_id, external_customer_id)`, with a stable internal UUID. |
+| D030 | Implemented | Require a positive `sourceVersion` per source customer. PostgreSQL applies only newer snapshots. Older versions and identical equal versions complete as no-ops. Conflicting equal versions fail processing. |
+| D031 | Implemented | Store the last applied event ID and source version. A composite foreign key ties the reference to the same tenant and source. |
+| D032 | Implemented | The worker records known validation failures after rollback. Stale claims and unresolved database or commit errors leave the attempt to lease recovery. Permanent failure classification is deferred. |
+| D033 | Optional | Add a source-scoped customer GET by internal UUID for local verification. |
+
+### Day 14 assignment / acceptance
+
+- [x] Disable scheduling by default and explicitly in tests that exercise ingestion, the manual worker, or the claim repository. All 17 ingestion API tests passed with `CONTEXTFABRIC_PROCESSING_ENABLED=true` in the shell.
+- [x] Add `V4__create_customers.sql` with source-scoped identity, a positive version constraint, and a tenant/source-scoped event reference.
+- [x] Validate the four snapshot fields and support `customer.created` and `customer.updated`.
+- [x] Apply only newer snapshots with a conditional upsert. Preserve UUID and provenance on no-op.
+- [x] Run customer writes and fenced completion in one transaction. Roll back on stale ownership and record known business failures after rollback.
+- [x] Verify projections, equal-version conflicts, tenant and source scoping, concurrent versions, and rollback on processor failure, stale ownership, and a PostgreSQL error during completion.
+- [x] Verify that eight workers complete 100 distinct events on their first attempts.
+- [x] Verify that the enabled scheduler moves a newly ingested event to `COMPLETED` and writes its customer with matching provenance. The scheduler smoke test passed separately against PostgreSQL 17.
+- [x] Maven `verify` passed 97 tests against PostgreSQL 17 with zero failures, errors, or skips.
+- [x] Update HTTP and Postman fixtures with a valid `sourceVersion`. Existing `COMPLETED` events remain complete under the existing lifecycle.
+- [ ] Next: identity mappings, cross-source matching with explicit evidence, provenance/history and unified context. Orders/tickets, connectors, Kafka/outbox/CDC and public security remain later milestones.
+
+References: https://www.postgresql.org/docs/17/sql-insert.html ; https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html .
+
+### Day 14 review exercise
+
+Trace a worker that inserts a customer and then finds that its attempt has expired. Explain which connection can see the uncommitted customer, when PostgreSQL discards the write, and how the next attempt can safely process the same event. Then explain why two workers applying versions 1 and 2 need a database version check even if both first read the same customer version.
+
+
+## 2026-12-14 — Day 15: cross-source identity resolution
+
+### M5a review and evidence
+
+- Inspected `ContextFabric(3).zip`: customer and processing modules, V4, ingestion code, configuration, test sources, eleven Surefire XML reports and the latest journal. Reports total **98 tests, 0 failures, 0 errors, 0 skipped**: application connectivity 1; tenant API 7; source API 19; source service 3; source repository 1; ingestion API 17; normalizer 23; projection 12; worker 7; work repository 7; scheduler 1. The journal reports 97 in Maven verify plus a separately executed scheduler smoke test. Archived prior-run evidence, not a fresh Maven/Docker execution. Day 14 assessment: 8/8 from submitted UI answers; ten tasks marked complete.
+- `CustomerEventProcessor` supports `customer.created` and `customer.updated` only. `CustomerNormalizer` requires nonblank strings within character-count limits, a positive integral signed-64-bit source version, and produces `CustomerSnapshot`. JDBC upsert uses affected-row count, locks the conflicting row within the processing transaction, applies newer versions, and handles zero rows by reading the current snapshot. Equal conflicting content raises `InvalidCustomerEventException`; lower/equal identical snapshots preserve provenance and UUID.
+- `EventWorker.runOnce()` claims and commits one row, then calls `TransactionalEventProcessingService.processAndComplete()` in a separate READ COMMITTED transaction. Customer write and fenced completion commit together. Known business failure rolls back before `markFailed`; stale ownership does not mark another attempt failed; data access/transaction errors leave unresolved claims for lease recovery. Tests demonstrate rollback of insert and update, including real PostgreSQL division-by-zero after the completion update, and committed claim visibility via REQUIRES_NEW.
+- Scheduling default now false; manually driven processing tests explicitly disable it. A dedicated enabled scheduler test verifies a customer projection and receipt identity. Eight workers / 100 distinct events and concurrent versions 1 and 2 are now covered. Retain the actual 30-second lease and 3 attempts with linear 5/10-second backoff.
+- M5a accepted for learning. No source-scoped customer retrieval API or cross-source identity map exists yet. No authentication; loopback-only. Archive still contains `.env`, `.git` and build artifacts; do not share them. Credential values were not inspected.
+
+### Remaining review findings
+
+- Invalid customer payloads, unsupported types and equal-version conflicts use all three attempts although usually permanent. Later classify permanent and transient failures, add safe diagnostic codes; do not silently accept unsupported types. Unexpected runtime errors outside the known catch types can escape the poll; the lease permits recovery.
+- Version-contract edge case to test: ingestion treats numerically equivalent JSON numbers as duplicate content, while normalizer requires an integral JSON node. `sourceVersion: 1.0` vs `1` may be deduplicated yet have different validity after JSONB round-trip. Decide whether to accept mathematically integral numbers or validate the strict contract before receipt for recognized types; add an integration test. Do not change behavior silently.
+- `CustomerRepository.applySnapshot` relies on an enclosing transaction for the no-op comparison under the upsert row lock; keep this contract explicit (consider MANDATORY propagation or a test). No email ownership verification; do not match identities on email alone. Existing synthetic COMPLETED events are not retroactively projected.
+- Carry forward unresolved resource limits, SQLSTATE constraint-specific mapping, source list ordering/pagination, registration idempotency, manual psql labs, operational metrics, security and replay.
+
+### M5b decisions
+
+| ID | Status | Decision and rationale |
+|---|---|---|
+| D034 | Implemented | `customers` holds each source's current snapshot with a stable UUID, version, and last event ID. `canonical_customers` holds tenant-scoped identity groups. |
+| D035 | Implemented | A source projection belongs to at most one group. V5 uses the mapping primary key to enforce cardinality and composite foreign keys to enforce tenant ownership of both references. |
+| D036 | Implemented | Each explicit link stores a non-sensitive evidence reference with the `MANUAL_CONFIRMED` marker. |
+| D037 | Implemented | Create and link transactions lock the source projection before checking membership. Create commits the group and first mapping together. A repeat returns the original result, and linking to a different group returns `409`. |
+| D038 | Implemented | One tenant-scoped join returns current source snapshots ordered by source and customer UUID. Each projection includes its version, last event ID, update time, and link time. |
+| D039 | Implemented | Local source projection GET and canonical create, link, and GET use `400` for invalid input, `404` for absent or wrong-tenant records, and `409` for conflicting membership. |
+
+### Day 15 implementation and acceptance
+
+- [x] Use V5 for canonical customers and identity mappings, with tenant-scoped foreign keys and a context lookup index.
+- [x] Add source projection GET `/api/v1/tenants/{tenantId}/sources/{sourceId}/customers/{customerId}` with internal customer UUID and scoped lookup.
+- [x] Implement the `identity` module, JDBC repository, validated requests, and problem responses.
+- [x] POST `/api/v1/tenants/{tenantId}/canonical-customers` creates the first mapping and returns `201` with a `Location`. A repeated create returns the existing group with `200`.
+- [x] PUT `/api/v1/tenants/{tenantId}/canonical-customers/{canonicalId}/identities/{sourceCustomerId}` returns `201` for a first link, `200` for a retry with the original evidence, and `409` for a conflicting group.
+- [x] GET `/api/v1/tenants/{tenantId}/canonical-customers/{canonicalId}` returns current linked projections and their provenance.
+- [x] Verify explicit linking of CRM `CUS-101` and commerce `BUY-501`, with a separate tenant and an update that preserves membership and refreshes context.
+- [x] Verify retries, competing links, concurrent creation, rollback, tenant isolation, composite foreign keys, evidence validation, and deterministic context order. All 14 identity API tests passed against PostgreSQL 17.
+- [x] Maven `verify` built the application and passed all 112 tests. Flyway applied V5 on fresh PostgreSQL 17 test databases.
+- [ ] Verify the `sourceVersion` round-trip edge case from the M5a review before external use.
+
+### Review exercise
+
+Explain the difference between the raw event UUID, external customer ID, source-scoped customer UUID, and canonical UUID. Explain why a unique email constraint would be unsafe, why the composite FKs prevent cross-tenant links, and how two concurrent group creation requests avoid orphan canonical records. Source versions are comparable only within a source customer identity; CRM version 10 is not necessarily fresher than commerce version 3.
+
+Next after M5b: orders/support ticket projections, reliable entity relationships and unified context; then real connectors, provenance/field precedence, safe reprocessing, security, observability and deployment. Kafka/outbox/CDC introduced when justified.
+
+## 2026-12-15 — Day 16: orders, support tickets and unified business context
+
+### M5b review and evidence
+
+- Reviewed `ContextFabric(4).zip`, identity and customer query code, V5 migration, processing and ingestion code, test source, 12 Surefire XML reports, and the repository journal. Archived totals: **112 tests, 0 failures, 0 errors, 0 skipped** (31 platform/tenant/source, 17 ingestion, 35 normalizer/projection, 15 worker/repository/scheduler, 14 identity). The journal reports Maven verify passed 112 tests; no independent Maven/Docker execution. Day 15 quiz: 10/10 based on submitted UI state.
+- `IdentityService.create` and `link` run READ COMMITTED transactions, lock the source projection before mapping lookup, preserve original evidence on repeat, and reject conflicting membership. V5 enforces tenant-scoped composite FKs and one mapping per source projection. `JdbcIdentityRepository.findContext` uses LEFT JOIN and result-set extraction; empty group differs from unknown group. `CustomerQueryService` scopes retrieval by tenant, source and customer UUID.
+- API response supplied by user shows one canonical identity with BUY-501 at version 1 and CUS-101 at version 2. CRM link timestamp precedes the latest update; membership remains stable while name/email and provenance change. Source labels follow the lab scenario. No automated email matching or golden-record selection. M5b accepted for learning.
+- Identity test `concurrentCreatesCommitOneGroupAndOneMapping` uses two competing requests, not 100. `competingLinksAcceptOneTargetAndRejectTheOther` verifies 201/409; rollback test injects a mapping failure after group insertion. New identity tests explicitly disable scheduler. Actual default in submitted properties is now true again; restore false and enable locally via environment. Archive includes `.env`, `.git` and build artifacts; avoid sharing them. No credential values inspected.
+- Carry forward strict numeric `sourceVersion` vs semantic JSON equality edge case; source list double sorting and pagination; narrow FK exception mapping; resource limits; authenticated tenant authorization and evidence actor auditing; explicit replay, permanent failure classification, real connectors, observability. Identity list is unbounded; plan pagination. No public deployment yet.
+
+### Current end-to-end flow
+
+1. TenantController -> TenantService.create -> TenantRepository.insert: create tenant UUID string.
+2. SourceController -> SourceService.register -> JdbcSourceRepository.save: registered source, tenant FK.
+3. IngestionController -> IngestionService.ingest (READ COMMITTED) -> JdbcRawEventRepository.insertIfAbsent: commit raw JSONB with scoped event identity, 201 new / 200 equivalent / 409 conflicting. No normalization in HTTP thread.
+4. ProcessingScheduler.poll (fixed delay 1s) -> recoverExpiredClaims (50) -> EventWorker.runOnce -> claimNext: atomic SKIP LOCKED claim, 30-second lease, max 3 attempts, linear 5/10-second backoff.
+5. TransactionalEventProcessingService.processAndComplete -> CustomerEventProcessor -> CustomerNormalizer -> JdbcCustomerRepository.applySnapshot -> fenced markCompleted. Customer write and completion commit together. Failure rolls back; known business failure recorded separately, stale claim rejected, infrastructure uncertainty recovered by lease.
+6. IdentityController.create/link -> IdentityService -> lock customer projection FOR UPDATE -> JdbcIdentityRepository: create group and mapping atomically, or link existing projection. Retain source records and evidence.
+7. IdentityController.getContext -> IdentityService.getContext -> JdbcIdentityRepository.findContext: tenant-scoped left join reads latest snapshots, versions, last event IDs, update/link timestamps. No live provider requests.
+
+### M6 implementation decisions
+
+| ID | Status | Decision and rationale |
+|---|---|---|
+| D040 | Implemented | V6 gives each source-scoped order and support ticket a stable UUID, a version, full snapshot fields, and a composite last-event foreign key. External order and ticket IDs define their respective identities. |
+| D041 | Implemented | Activity stores its related external customer ID within the same tenant and source. Read-time joins reveal previously unmatched activity when its source customer is linked. |
+| D042 | Implemented | Full snapshots use strict JSON types, length limits, allowed statuses, and positive versions. Orders use nonnegative signed 64-bit minor units in INR or USD. |
+| D043 | Implemented | One routing processor dispatches customer, order, and ticket events. Business validation failures use the worker's existing bounded retries through `InvalidBusinessEventException`. |
+| D044 | Implemented | Guarded upserts retain UUIDs, apply newer versions, and compare equal versions while holding the row lock. Projection writes and fenced completion share one transaction. |
+| D045 | Implemented | `GET /api/v1/tenants/{tenantId}/canonical-customers/{canonicalId}/context` reads linked identities, orders, and tickets in a read-only Repeatable Read transaction. The activity previews each return up to 20 rows ordered by update time and UUID, with a flag when an extra row exists. |
+| D046 | Implemented | V6 indexes relationship lookups by tenant, source, and external customer ID. Full activity pagination and connector-specific relationships are future work. |
+
+### Day 16 acceptance / assignment
+
+- [ ] Restore scheduler opt-in default; keep manual-worker tests disabled, scheduler smoke test explicitly enabled.
+- [x] Verified that the supplied V6 applies to a fresh PostgreSQL database with both projection tables, foreign keys, checks, and lookup indexes.
+- [x] Implemented the four order and ticket event types, version-aware JDBC upserts, and the shared router and business exception.
+- [x] Verified resolution after linking, wrong-source and wrong-tenant isolation, stale and equal versions, stable UUIDs, provenance, numeric validation through JSONB, and rollback after a stale claim.
+- [x] Verified independent order and ticket counts, empty and missing groups, preview bounds and tie-breaking, and a consistent read when events commit between the queries.
+- [x] Verified the live RetailCo context with the existing canonical customer, the Commerce order `ORD-501`, and the linked Support customer and ticket `SUP-201`. Both submitted receipts reached `COMPLETED`. The isolated integration tests exercised newer and older snapshots for both entities.
+- [x] Maven verify passed all 132 tests against PostgreSQL Testcontainers, including 20 new tests for this milestone.
+
+The local Flyway V6 checksum matched the orders-only prefix of the existing migration. Applied the missing ticket table and both indexes, then repaired V6's recorded checksum and validated all six migrations. The Commerce order used `ORDER-EVT-001` because `ORD-EVT-001` already identified the Commerce customer snapshot. [Flyway repair](https://documentation.red-gate.com/flyway/reference/commands/repair)
+
+### Review exercise
+
+Explain why order customer IDs are source-scoped; why unresolved relationships are not necessarily processing errors; why a join between two independent one-to-many collections multiplies rows; and why a short REPEATABLE READ read transaction matters for several context queries. Explain the transaction rollback when a worker loses its claim after writing an order. Next: real REST and webhook connectors, incremental sync/checkpoints, then security, observability, deployment and Kafka/outbox/CDC when justified.
+
+Reference: https://www.postgresql.org/docs/17/applevel-consistency.html ; https://www.postgresql.org/docs/17/indexes-multicolumn.html .
+
+## 2026-12-17 — Day 17 | Unified context review and first REST sync
+
+M6 accepted for learning. Static review of ContextFabric(5).zip and the 22-request Shopify collection. Archived Surefire reports show 132 tests with zero failures, errors or skips. No fresh run in this review. The scheduler still defaults to true. Remove .env from shared archives. Keep the 100-submission identity concurrency exercise open until verified.
+
+### Identity resolution
+
+Manual membership links use customers.id. The activity join uses tenant, source and external customer ID. A completed order may remain invisible until a matching customer exists and is linked. Test request 19 again after request 20 with revised assertions for two identities, one order and zero tickets. No reprocessing required.
+
+Start future resolution with tenant-local suggestions and recorded evidence. Never infer membership from name or email alone. Permit automation only for a trusted shared identifier under an explicit tenant rule. Recheck evidence and locks before applying a decision. Preserve manual decisions and record corrections. A wrong link can reveal another person's activity.
+
+### M7a proposed decisions
+
+| ID | Status | Decision |
+| --- | --- | --- |
+| D047 | Proposed | Fetch one CRM changes page per manual call using Java HttpClient and a configured local mock URL. Keep HTTP outside the database transaction. |
+| D048 | Proposed | Reuse IngestionService.ingest with stable provider change IDs, validated envelopes and full snapshots. Count durable receipts separately from completed projections. |
+| D049 | Proposed | V7 checkpoint per tenant, source and stream. Use an opaque cursor and revision. Initialize revision 0 before fetch. In one short READ COMMITTED transaction ingest the page and conditionally advance the revision. Throw on stale revision to roll back. |
+
+### Assignment and evidence
+
+- [ ] Restore processing opt-in and run the scheduler smoke test with explicit enablement.
+- [ ] Create a local CRM changes endpoint with two pages and a stable end cursor. Distinguish an empty successful poll from a failed request.
+- [ ] Implement client, adapter, orchestration service and separate transactional writer. Validate tenant/source before HTTP. Validate mapped requests explicitly because internal calls bypass MVC validation.
+- [ ] POST /api/v1/tenants/{tenantId}/sources/{sourceId}/sync/customer-changes in the local lab. Return fetched, inserted, duplicates and hasMore.
+- [ ] Test replay, restart, malformed envelope, timeout, 429, 503, changed payload under reused ID, concurrent sync and isolation. Prove a later conflict rolls back earlier inserts on that page.
+- [ ] Run a CRM version 2 update through the worker. Show unchanged mapping and visible new customer details. Capture receipts and checkpoint revisions, then run mvn verify.
+
+Interview question — What happens when the process crashes after the database commits but before the HTTP caller receives a response? Explain how to distinguish retrying a page from requesting the next page.

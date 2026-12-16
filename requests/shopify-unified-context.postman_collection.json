@@ -1,0 +1,1055 @@
+{
+  "info": {
+    "name": "ContextFabric | Shopify.co unified customer context",
+    "description": "Run the 22 numbered requests in order against a local ContextFabric instance with processing enabled. Each run registers a fresh Shopify.co tenant. Resend each receipt GET until COMPLETED. After all three customer receipts complete, pause for the SQL checkpoint and set the three source customer UUIDs in Variables. The final context verifies the CRM, Commerce, and Support identities and the original order and ticket. See docs/SHOPIFY_UNIFIED_CONTEXT.md for the API sequence.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:8081",
+      "type": "string"
+    },
+    {
+      "key": "tenantId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "crmSourceId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "commerceSourceId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "supportSourceId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "orderReceiptId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "ticketReceiptId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "crmCustomerReceiptId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "commerceCustomerReceiptId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "supportCustomerReceiptId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "crmSourceCustomerId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "commerceSourceCustomerId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "supportSourceCustomerId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "canonicalCustomerId",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "Tenant and sources",
+      "description": "Start here for each run. The tenant POST creates a fresh Shopify.co tenant and saves its UUID.",
+      "item": [
+        {
+          "name": "01. Create Shopify.co",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Tenant created\", () => pm.expect(pm.response.code).to.equal(201));",
+                  "if (pm.response.code === 201) {",
+                  "    const body = pm.response.json();",
+                  "    pm.test(\"Tenant is Shopify.co\", () => {",
+                  "        pm.expect(body.name).to.equal(\"Shopify.co\");",
+                  "        pm.expect(body.id).to.match(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i);",
+                  "    });",
+                  "    [\"crmSourceId\",\"commerceSourceId\",\"supportSourceId\",\"orderReceiptId\",\"ticketReceiptId\",\"crmCustomerReceiptId\",\"commerceCustomerReceiptId\",\"supportCustomerReceiptId\",\"crmSourceCustomerId\",\"commerceSourceCustomerId\",\"supportSourceCustomerId\",\"canonicalCustomerId\"].forEach(key => pm.collectionVariables.unset(key));",
+                  "    pm.collectionVariables.set(\"tenantId\", body.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/tenants",
+            "description": "Registers the tenant and clears the UUIDs saved by an earlier run.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Shopify.co\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "02. Register CRM",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Source registered\", () => pm.expect(pm.response.code).to.equal(201));",
+                  "if (pm.response.code === 201) {",
+                  "    const body = pm.response.json();",
+                  "    pm.test(\"Source registration belongs to the tenant\", () => {",
+                  "        pm.expect(body.tenantId).to.equal(pm.collectionVariables.get(\"tenantId\"));",
+                  "        pm.expect(body.name).to.equal(\"Shopify CRM\");",
+                  "        pm.expect(body.type).to.equal(\"WEBHOOK\");",
+                  "        pm.expect(body.id).to.match(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i);",
+                  "    });",
+                  "    pm.collectionVariables.set(\"crmSourceId\", body.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/tenants/{{tenantId}}/sources",
+            "description": "Registers the CRM webhook under this tenant. The response UUID is saved as crmSourceId.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Shopify CRM\",\n  \"type\": \"WEBHOOK\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "03. Register Commerce",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Source registered\", () => pm.expect(pm.response.code).to.equal(201));",
+                  "if (pm.response.code === 201) {",
+                  "    const body = pm.response.json();",
+                  "    pm.test(\"Source registration belongs to the tenant\", () => {",
+                  "        pm.expect(body.tenantId).to.equal(pm.collectionVariables.get(\"tenantId\"));",
+                  "        pm.expect(body.name).to.equal(\"Shopify Commerce\");",
+                  "        pm.expect(body.type).to.equal(\"WEBHOOK\");",
+                  "        pm.expect(body.id).to.match(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i);",
+                  "    });",
+                  "    pm.collectionVariables.set(\"commerceSourceId\", body.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/tenants/{{tenantId}}/sources",
+            "description": "Registers the Commerce webhook under this tenant. The response UUID is saved as commerceSourceId.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Shopify Commerce\",\n  \"type\": \"WEBHOOK\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "04. Register Support",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Source registered\", () => pm.expect(pm.response.code).to.equal(201));",
+                  "if (pm.response.code === 201) {",
+                  "    const body = pm.response.json();",
+                  "    pm.test(\"Source registration belongs to the tenant\", () => {",
+                  "        pm.expect(body.tenantId).to.equal(pm.collectionVariables.get(\"tenantId\"));",
+                  "        pm.expect(body.name).to.equal(\"Shopify Support\");",
+                  "        pm.expect(body.type).to.equal(\"WEBHOOK\");",
+                  "        pm.expect(body.id).to.match(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i);",
+                  "    });",
+                  "    pm.collectionVariables.set(\"supportSourceId\", body.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/tenants/{{tenantId}}/sources",
+            "description": "Registers the Support webhook under this tenant. The response UUID is saved as supportSourceId.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Shopify Support\",\n  \"type\": \"WEBHOOK\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Ingest business activity",
+      "description": "Submit the order and ticket first to observe that the worker can store activity before its source customers arrive.",
+      "item": [
+        {
+          "name": "05. Ingest Commerce order ORD-501",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Ingestion accepted\", () => pm.expect(pm.response.code).to.be.oneOf([200,201]));",
+                  "if (pm.response.code === 200 || pm.response.code === 201) {",
+                  "    const body = pm.response.json();",
+                  "    pm.test(\"Receipt identifies the submitted event\", () => {",
+                  "        pm.expect(body.externalEventId).to.equal(\"ORDER-EVT-001\");",
+                  "        pm.expect(body.eventType).to.equal(\"order.created\");",
+                  "        pm.expect(body.id).to.match(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i);",
+                  "    });",
+                  "    pm.collectionVariables.set(\"orderReceiptId\", body.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/tenants/{{tenantId}}/sources/{{commerceSourceId}}/events",
+            "description": "Creates the current order snapshot under Commerce and records BUY-501 as its external customer reference.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"externalEventId\": \"ORDER-EVT-001\",\n  \"eventType\": \"order.created\",\n  \"payload\": {\n    \"orderId\": \"ORD-501\",\n    \"customerId\": \"BUY-501\",\n    \"amountMinor\": 450000,\n    \"currency\": \"INR\",\n    \"status\": \"CREATED\",\n    \"sourceVersion\": 1\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "06. Check the order receipt",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Receipt found\", () => pm.expect(pm.response.code).to.equal(200));",
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    pm.test(\"The expected event completed\", () => {",
+                  "        pm.expect(body.id).to.equal(pm.collectionVariables.get(\"orderReceiptId\"));",
+                  "        pm.expect(body.status).to.equal(\"COMPLETED\");",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/tenants/{{tenantId}}/sources/{{commerceSourceId}}/events/{{orderReceiptId}}",
+            "description": "The POST saved this event's receipt UUID. Resend this GET until the response body reports COMPLETED before continuing. HTTP 200 confirms the receipt was found."
+          }
+        },
+        {
+          "name": "07. Ingest Support ticket SUP-201",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Ingestion accepted\", () => pm.expect(pm.response.code).to.be.oneOf([200,201]));",
+                  "if (pm.response.code === 200 || pm.response.code === 201) {",
+                  "    const body = pm.response.json();",
+                  "    pm.test(\"Receipt identifies the submitted event\", () => {",
+                  "        pm.expect(body.externalEventId).to.equal(\"SUP-EVT-001\");",
+                  "        pm.expect(body.eventType).to.equal(\"ticket.created\");",
+                  "        pm.expect(body.id).to.match(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i);",
+                  "    });",
+                  "    pm.collectionVariables.set(\"ticketReceiptId\", body.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/tenants/{{tenantId}}/sources/{{supportSourceId}}/events",
+            "description": "Creates the current ticket snapshot under Support and records CONTACT-902 as its external customer reference.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"externalEventId\": \"SUP-EVT-001\",\n  \"eventType\": \"ticket.created\",\n  \"payload\": {\n    \"ticketId\": \"SUP-201\",\n    \"customerId\": \"CONTACT-902\",\n    \"subject\": \"Order not delivered\",\n    \"priority\": \"HIGH\",\n    \"status\": \"OPEN\",\n    \"sourceVersion\": 1\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "08. Check the ticket receipt",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Receipt found\", () => pm.expect(pm.response.code).to.equal(200));",
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    pm.test(\"The expected event completed\", () => {",
+                  "        pm.expect(body.id).to.equal(pm.collectionVariables.get(\"ticketReceiptId\"));",
+                  "        pm.expect(body.status).to.equal(\"COMPLETED\");",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/tenants/{{tenantId}}/sources/{{supportSourceId}}/events/{{ticketReceiptId}}",
+            "description": "The POST saved this event's receipt UUID. Resend this GET until the response body reports COMPLETED before continuing. HTTP 200 confirms the receipt was found."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Ingest the three customer snapshots",
+      "description": "Each customer event creates a source-specific projection. Commerce and Support use the customerId values from the order and ticket.",
+      "item": [
+        {
+          "name": "09. Ingest CRM customer CUS-101",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Ingestion accepted\", () => pm.expect(pm.response.code).to.be.oneOf([200,201]));",
+                  "if (pm.response.code === 200 || pm.response.code === 201) {",
+                  "    const body = pm.response.json();",
+                  "    pm.test(\"Receipt identifies the submitted event\", () => {",
+                  "        pm.expect(body.externalEventId).to.equal(\"CRM-CUST-EVT-001\");",
+                  "        pm.expect(body.eventType).to.equal(\"customer.created\");",
+                  "        pm.expect(body.id).to.match(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i);",
+                  "    });",
+                  "    pm.collectionVariables.set(\"crmCustomerReceiptId\", body.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/tenants/{{tenantId}}/sources/{{crmSourceId}}/events",
+            "description": "Creates the CRM customer projection for CUS-101. The lab uses synthetic customer data and an explicit identity confirmation later.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"externalEventId\": \"CRM-CUST-EVT-001\",\n  \"eventType\": \"customer.created\",\n  \"payload\": {\n    \"customerId\": \"CUS-101\",\n    \"name\": \"Avery Morgan\",\n    \"email\": \"avery.morgan@example.com\",\n    \"sourceVersion\": 1\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "10. Check the CRM customer receipt",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Receipt found\", () => pm.expect(pm.response.code).to.equal(200));",
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    pm.test(\"The expected event completed\", () => {",
+                  "        pm.expect(body.id).to.equal(pm.collectionVariables.get(\"crmCustomerReceiptId\"));",
+                  "        pm.expect(body.status).to.equal(\"COMPLETED\");",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/tenants/{{tenantId}}/sources/{{crmSourceId}}/events/{{crmCustomerReceiptId}}",
+            "description": "The POST saved this event's receipt UUID. Resend this GET until the response body reports COMPLETED before continuing. HTTP 200 confirms the receipt was found."
+          }
+        },
+        {
+          "name": "11. Ingest Commerce customer BUY-501",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Ingestion accepted\", () => pm.expect(pm.response.code).to.be.oneOf([200,201]));",
+                  "if (pm.response.code === 200 || pm.response.code === 201) {",
+                  "    const body = pm.response.json();",
+                  "    pm.test(\"Receipt identifies the submitted event\", () => {",
+                  "        pm.expect(body.externalEventId).to.equal(\"COM-CUST-EVT-001\");",
+                  "        pm.expect(body.eventType).to.equal(\"customer.created\");",
+                  "        pm.expect(body.id).to.match(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i);",
+                  "    });",
+                  "    pm.collectionVariables.set(\"commerceCustomerReceiptId\", body.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/tenants/{{tenantId}}/sources/{{commerceSourceId}}/events",
+            "description": "Creates the Commerce customer projection for BUY-501. The lab uses synthetic customer data and an explicit identity confirmation later.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"externalEventId\": \"COM-CUST-EVT-001\",\n  \"eventType\": \"customer.created\",\n  \"payload\": {\n    \"customerId\": \"BUY-501\",\n    \"name\": \"Avery M.\",\n    \"email\": \"avery.morgan@example.com\",\n    \"sourceVersion\": 1\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "12. Check the Commerce customer receipt",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Receipt found\", () => pm.expect(pm.response.code).to.equal(200));",
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    pm.test(\"The expected event completed\", () => {",
+                  "        pm.expect(body.id).to.equal(pm.collectionVariables.get(\"commerceCustomerReceiptId\"));",
+                  "        pm.expect(body.status).to.equal(\"COMPLETED\");",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/tenants/{{tenantId}}/sources/{{commerceSourceId}}/events/{{commerceCustomerReceiptId}}",
+            "description": "The POST saved this event's receipt UUID. Resend this GET until the response body reports COMPLETED before continuing. HTTP 200 confirms the receipt was found."
+          }
+        },
+        {
+          "name": "13. Ingest Support customer CONTACT-902",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Ingestion accepted\", () => pm.expect(pm.response.code).to.be.oneOf([200,201]));",
+                  "if (pm.response.code === 200 || pm.response.code === 201) {",
+                  "    const body = pm.response.json();",
+                  "    pm.test(\"Receipt identifies the submitted event\", () => {",
+                  "        pm.expect(body.externalEventId).to.equal(\"SUP-CUST-EVT-001\");",
+                  "        pm.expect(body.eventType).to.equal(\"customer.created\");",
+                  "        pm.expect(body.id).to.match(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i);",
+                  "    });",
+                  "    pm.collectionVariables.set(\"supportCustomerReceiptId\", body.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/tenants/{{tenantId}}/sources/{{supportSourceId}}/events",
+            "description": "Creates the Support customer projection for CONTACT-902. The lab uses synthetic customer data and an explicit identity confirmation later.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"externalEventId\": \"SUP-CUST-EVT-001\",\n  \"eventType\": \"customer.created\",\n  \"payload\": {\n    \"customerId\": \"CONTACT-902\",\n    \"name\": \"Avery Morgan\",\n    \"email\": \"avery.morgan@example.com\",\n    \"sourceVersion\": 1\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "14. Check the Support customer receipt",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Receipt found\", () => pm.expect(pm.response.code).to.equal(200));",
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    pm.test(\"The expected event completed\", () => {",
+                  "        pm.expect(body.id).to.equal(pm.collectionVariables.get(\"supportCustomerReceiptId\"));",
+                  "        pm.expect(body.status).to.equal(\"COMPLETED\");",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/tenants/{{tenantId}}/sources/{{supportSourceId}}/events/{{supportCustomerReceiptId}}",
+            "description": "The POST saved this event's receipt UUID. Resend this GET until the response body reports COMPLETED before continuing. HTTP 200 confirms the receipt was found."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Find and verify the customer UUIDs",
+      "description": "After all three customer receipts complete, run the following read-only SQL in PostgreSQL. Substitute the four IDs from the collection Variables tab. Copy the resulting source_customer_id for CUS-101 into crmSourceCustomerId, BUY-501 into commerceSourceCustomerId, and CONTACT-902 into supportSourceCustomerId. Run the three GETs below to verify the saved UUIDs.\n\n```sql\nSELECT source_id, external_customer_id, id AS source_customer_id, last_event_id\nFROM customers\nWHERE tenant_id = '<tenantId>'\n  AND (source_id, external_customer_id) IN (\n    ('<crmSourceId>'::uuid, 'CUS-101'),\n    ('<commerceSourceId>'::uuid, 'BUY-501'),\n    ('<supportSourceId>'::uuid, 'CONTACT-902')\n  )\nORDER BY external_customer_id;\n```",
+      "item": [
+        {
+          "name": "15. Verify the CRM customer projection",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Source customer found\", () => pm.expect(pm.response.code).to.equal(200));",
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    pm.test(\"Projection UUID, source, and receipt match CUS-101\", () => {",
+                  "        pm.expect(body.tenantId).to.equal(pm.collectionVariables.get(\"tenantId\"));",
+                  "        pm.expect(body.sourceId).to.equal(pm.collectionVariables.get(\"crmSourceId\"));",
+                  "        pm.expect(body.id).to.equal(pm.collectionVariables.get(\"crmSourceCustomerId\"));",
+                  "        pm.expect(body.externalCustomerId).to.equal(\"CUS-101\");",
+                  "        pm.expect(body.lastEventId).to.equal(pm.collectionVariables.get(\"crmCustomerReceiptId\"));",
+                  "        pm.expect(body.sourceVersion).to.equal(1);",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/tenants/{{tenantId}}/sources/{{crmSourceId}}/customers/{{crmSourceCustomerId}}",
+            "description": "Use the customers.id returned by the SQL checkpoint for CUS-101. The test checks the owning source and the customer event provenance."
+          }
+        },
+        {
+          "name": "16. Verify the Commerce customer projection",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Source customer found\", () => pm.expect(pm.response.code).to.equal(200));",
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    pm.test(\"Projection UUID, source, and receipt match BUY-501\", () => {",
+                  "        pm.expect(body.tenantId).to.equal(pm.collectionVariables.get(\"tenantId\"));",
+                  "        pm.expect(body.sourceId).to.equal(pm.collectionVariables.get(\"commerceSourceId\"));",
+                  "        pm.expect(body.id).to.equal(pm.collectionVariables.get(\"commerceSourceCustomerId\"));",
+                  "        pm.expect(body.externalCustomerId).to.equal(\"BUY-501\");",
+                  "        pm.expect(body.lastEventId).to.equal(pm.collectionVariables.get(\"commerceCustomerReceiptId\"));",
+                  "        pm.expect(body.sourceVersion).to.equal(1);",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/tenants/{{tenantId}}/sources/{{commerceSourceId}}/customers/{{commerceSourceCustomerId}}",
+            "description": "Use the customers.id returned by the SQL checkpoint for BUY-501. The test checks the owning source and the customer event provenance."
+          }
+        },
+        {
+          "name": "17. Verify the Support customer projection",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Source customer found\", () => pm.expect(pm.response.code).to.equal(200));",
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    pm.test(\"Projection UUID, source, and receipt match CONTACT-902\", () => {",
+                  "        pm.expect(body.tenantId).to.equal(pm.collectionVariables.get(\"tenantId\"));",
+                  "        pm.expect(body.sourceId).to.equal(pm.collectionVariables.get(\"supportSourceId\"));",
+                  "        pm.expect(body.id).to.equal(pm.collectionVariables.get(\"supportSourceCustomerId\"));",
+                  "        pm.expect(body.externalCustomerId).to.equal(\"CONTACT-902\");",
+                  "        pm.expect(body.lastEventId).to.equal(pm.collectionVariables.get(\"supportCustomerReceiptId\"));",
+                  "        pm.expect(body.sourceVersion).to.equal(1);",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/tenants/{{tenantId}}/sources/{{supportSourceId}}/customers/{{supportSourceCustomerId}}",
+            "description": "Use the customers.id returned by the SQL checkpoint for CONTACT-902. The test checks the owning source and the customer event provenance."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Create and link the canonical customer",
+      "description": "The CRM projection starts the group. Use the explicit lab evidence reference to link the Commerce and Support projections.",
+      "item": [
+        {
+          "name": "18. Create the canonical customer from CRM",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Canonical customer created or reused\", () => pm.expect(pm.response.code).to.be.oneOf([200,201]));",
+                  "if (pm.response.code === 200 || pm.response.code === 201) {",
+                  "    const body = pm.response.json();",
+                  "    pm.test(\"Canonical ID belongs to Shopify.co\", () => {",
+                  "        pm.expect(body.tenantId).to.equal(pm.collectionVariables.get(\"tenantId\"));",
+                  "        pm.expect(body.id).to.match(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i);",
+                  "    });",
+                  "    pm.collectionVariables.set(\"canonicalCustomerId\", body.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/tenants/{{tenantId}}/canonical-customers",
+            "description": "Create a canonical group whose first source customer is CUS-101. The response ID is saved as canonicalCustomerId.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sourceCustomerId\": \"{{crmSourceCustomerId}}\",\n  \"evidenceRef\": \"SHOPIFY-LAB-001\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "19. Check context before the other links",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Unified context found\", () => pm.expect(pm.response.code).to.equal(200));",
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    pm.test(\"Context belongs to Shopify.co and the expected canonical customer\", () => {",
+                  "        pm.expect(body.tenantId).to.equal(pm.collectionVariables.get(\"tenantId\"));",
+                  "        pm.expect(body.canonicalCustomerId).to.equal(pm.collectionVariables.get(\"canonicalCustomerId\"));",
+                  "    });",
+                  "    pm.test(\"Only CRM is linked and both activity lists are empty\", () => {",
+                  "        pm.expect(body.identities.length).to.equal(1);",
+                  "        pm.expect(body.identities[0].sourceCustomerId).to.equal(pm.collectionVariables.get(\"crmSourceCustomerId\"));",
+                  "        pm.expect(body.orders.length).to.equal(0);",
+                  "        pm.expect(body.tickets.length).to.equal(0);",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/tenants/{{tenantId}}/canonical-customers/{{canonicalCustomerId}}/context",
+            "description": "The order and ticket receipts are already completed. This group currently contains only the CRM identity."
+          }
+        },
+        {
+          "name": "20. Link the Commerce customer",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Source customer linked\", () => pm.expect(pm.response.code).to.be.oneOf([200,201]));",
+                  "if (pm.response.code === 200 || pm.response.code === 201) {",
+                  "    const body = pm.response.json();",
+                  "    pm.test(\"Mapping points to the expected canonical and source customer UUIDs\", () => {",
+                  "        pm.expect(body.tenantId).to.equal(pm.collectionVariables.get(\"tenantId\"));",
+                  "        pm.expect(body.canonicalCustomerId).to.equal(pm.collectionVariables.get(\"canonicalCustomerId\"));",
+                  "        pm.expect(body.sourceCustomerId).to.equal(pm.collectionVariables.get(\"commerceSourceCustomerId\"));",
+                  "        pm.expect(body.evidenceType).to.equal(\"MANUAL_CONFIRMED\");",
+                  "        pm.expect(body.evidenceRef).to.equal(\"SHOPIFY-LAB-001\");",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/tenants/{{tenantId}}/canonical-customers/{{canonicalCustomerId}}/identities/{{commerceSourceCustomerId}}",
+            "description": "Link the internal Commerce projection UUID for BUY-501 using the confirmed synthetic case reference.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"evidenceRef\": \"SHOPIFY-LAB-001\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "21. Link the Support customer",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Source customer linked\", () => pm.expect(pm.response.code).to.be.oneOf([200,201]));",
+                  "if (pm.response.code === 200 || pm.response.code === 201) {",
+                  "    const body = pm.response.json();",
+                  "    pm.test(\"Mapping points to the expected canonical and source customer UUIDs\", () => {",
+                  "        pm.expect(body.tenantId).to.equal(pm.collectionVariables.get(\"tenantId\"));",
+                  "        pm.expect(body.canonicalCustomerId).to.equal(pm.collectionVariables.get(\"canonicalCustomerId\"));",
+                  "        pm.expect(body.sourceCustomerId).to.equal(pm.collectionVariables.get(\"supportSourceCustomerId\"));",
+                  "        pm.expect(body.evidenceType).to.equal(\"MANUAL_CONFIRMED\");",
+                  "        pm.expect(body.evidenceRef).to.equal(\"SHOPIFY-LAB-001\");",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/tenants/{{tenantId}}/canonical-customers/{{canonicalCustomerId}}/identities/{{supportSourceCustomerId}}",
+            "description": "Link the internal Support projection UUID for CONTACT-902 using the confirmed synthetic case reference.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"evidenceRef\": \"SHOPIFY-LAB-001\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Read unified context",
+      "description": "The stored activity appears through its newly linked source customers.",
+      "item": [
+        {
+          "name": "22. Verify all three identities, the order, and the ticket",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Unified context found\", () => pm.expect(pm.response.code).to.equal(200));",
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    pm.test(\"Context belongs to Shopify.co and the expected canonical customer\", () => {",
+                  "        pm.expect(body.tenantId).to.equal(pm.collectionVariables.get(\"tenantId\"));",
+                  "        pm.expect(body.canonicalCustomerId).to.equal(pm.collectionVariables.get(\"canonicalCustomerId\"));",
+                  "    });",
+                  "    pm.test(\"All three identities are linked\", () => {",
+                  "        const expected = [",
+                  "            [pm.collectionVariables.get(\"crmSourceId\"), pm.collectionVariables.get(\"crmSourceCustomerId\"), \"CUS-101\"],",
+                  "            [pm.collectionVariables.get(\"commerceSourceId\"), pm.collectionVariables.get(\"commerceSourceCustomerId\"), \"BUY-501\"],",
+                  "            [pm.collectionVariables.get(\"supportSourceId\"), pm.collectionVariables.get(\"supportSourceCustomerId\"), \"CONTACT-902\"]",
+                  "        ];",
+                  "        pm.expect(body.identities.length).to.equal(expected.length);",
+                  "        for (const [sourceId, sourceCustomerId, externalCustomerId] of expected) {",
+                  "            pm.expect(body.identities.some(row => row.sourceId === sourceId",
+                  "                && row.sourceCustomerId === sourceCustomerId && row.externalCustomerId === externalCustomerId)).to.equal(true);",
+                  "        }",
+                  "    });",
+                  "    pm.test(\"ORD-501 appears through BUY-501\", () => {",
+                  "        pm.expect(body.orders.length).to.equal(1);",
+                  "        const order = body.orders[0];",
+                  "        pm.expect(order.sourceId).to.equal(pm.collectionVariables.get(\"commerceSourceId\"));",
+                  "        pm.expect(order.externalOrderId).to.equal(\"ORD-501\");",
+                  "        pm.expect(order.externalCustomerId).to.equal(\"BUY-501\");",
+                  "        pm.expect(order.lastEventId).to.equal(pm.collectionVariables.get(\"orderReceiptId\"));",
+                  "        pm.expect(order.status).to.equal(\"CREATED\");",
+                  "        pm.expect(order.sourceVersion).to.equal(1);",
+                  "    });",
+                  "    pm.test(\"SUP-201 appears through CONTACT-902\", () => {",
+                  "        pm.expect(body.tickets.length).to.equal(1);",
+                  "        const ticket = body.tickets[0];",
+                  "        pm.expect(ticket.sourceId).to.equal(pm.collectionVariables.get(\"supportSourceId\"));",
+                  "        pm.expect(ticket.externalTicketId).to.equal(\"SUP-201\");",
+                  "        pm.expect(ticket.externalCustomerId).to.equal(\"CONTACT-902\");",
+                  "        pm.expect(ticket.lastEventId).to.equal(pm.collectionVariables.get(\"ticketReceiptId\"));",
+                  "        pm.expect(ticket.status).to.equal(\"OPEN\");",
+                  "        pm.expect(ticket.sourceVersion).to.equal(1);",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/tenants/{{tenantId}}/canonical-customers/{{canonicalCustomerId}}/context",
+            "description": "Verify relationship, source ownership, and provenance from the original activity receipts."
+          }
+        }
+      ]
+    }
+  ]
+}

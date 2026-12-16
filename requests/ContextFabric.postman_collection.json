@@ -748,7 +748,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"externalEventId\": \"{{externalEventId}}\",\n  \"eventType\": \"customer.created\",\n  \"payload\": {\n    \"customerId\": \"CUS-101\",\n    \"name\": \"Alex\",\n    \"email\": \"alex@example.com\"\n  }\n}",
+              "raw": "{\n  \"externalEventId\": \"{{externalEventId}}\",\n  \"eventType\": \"customer.created\",\n  \"payload\": {\n    \"customerId\": \"CUS-101\",\n    \"name\": \"Alex\",\n    \"email\": \"alex@example.com\",\n    \"sourceVersion\": 1\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -807,7 +807,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"externalEventId\": \"{{externalEventId}}\",\n  \"eventType\": \"customer.created\",\n  \"payload\": {\n    \"customerId\": \"CUS-101\",\n    \"name\": \"Alex\",\n    \"email\": \"alex@example.com\"\n  }\n}",
+              "raw": "{\n  \"externalEventId\": \"{{externalEventId}}\",\n  \"eventType\": \"customer.created\",\n  \"payload\": {\n    \"customerId\": \"CUS-101\",\n    \"name\": \"Alex\",\n    \"email\": \"alex@example.com\",\n    \"sourceVersion\": 1\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -858,7 +858,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"externalEventId\": \"{{externalEventId}}\",\n  \"eventType\": \"customer.created\",\n  \"payload\": {\n    \"customerId\": \"CUS-101\",\n    \"name\": \"Taylor\",\n    \"email\": \"alex@example.com\"\n  }\n}",
+              "raw": "{\n  \"externalEventId\": \"{{externalEventId}}\",\n  \"eventType\": \"customer.created\",\n  \"payload\": {\n    \"customerId\": \"CUS-101\",\n    \"name\": \"Taylor\",\n    \"email\": \"alex@example.com\",\n    \"sourceVersion\": 1\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"

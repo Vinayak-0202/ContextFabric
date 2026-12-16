@@ -1,0 +1,153 @@
+# Open in VS Code REST Client (humao.rest-client) and send these requests from top to bottom.
+# Enable scheduling with $env:CONTEXTFABRIC_PROCESSING_ENABLED = 'true' before starting .\start-local.ps1.
+# Run the SQL checkpoint after both initial receipts reach COMPLETED. Copy both customers.id values below.
+# See docs/RETAILCO_IDENTITY_EXPERIMENT.md for the SQL and expected responses.
+@baseUrl = http://127.0.0.1:8081
+@crmSourceCustomerId = REPLACE_WITH_CUS_101_CUSTOMER_UUID
+@commerceSourceCustomerId = REPLACE_WITH_BUY_501_CUSTOMER_UUID
+
+### Create RetailCo
+# Starts a fresh experiment and resets the saved IDs.
+# @name createRetailCo
+POST {{baseUrl}}/api/v1/tenants
+Accept: application/json
+Content-Type: application/json
+
+{
+  "name": "RetailCo"
+}
+
+### Register CRM
+# @name registerCrm
+POST {{baseUrl}}/api/v1/tenants/{{createRetailCo.response.body.$.id}}/sources
+Accept: application/json
+Content-Type: application/json
+
+{
+  "name": "CRM",
+  "type": "WEBHOOK"
+}
+
+### Register Commerce
+# @name registerCommerce
+POST {{baseUrl}}/api/v1/tenants/{{createRetailCo.response.body.$.id}}/sources
+Accept: application/json
+Content-Type: application/json
+
+{
+  "name": "Commerce",
+  "type": "WEBHOOK"
+}
+
+### Ingest CRM version 1
+# @name ingestCrmV1
+POST {{baseUrl}}/api/v1/tenants/{{createRetailCo.response.body.$.id}}/sources/{{registerCrm.response.body.$.id}}/events
+Accept: application/json
+Content-Type: application/json
+
+{
+  "externalEventId": "CRM-EVT-001",
+  "eventType": "customer.created",
+  "payload": {
+    "customerId": "CUS-101",
+    "name": "Alex Smith",
+    "email": "alex@example.com",
+    "sourceVersion": 1
+  }
+}
+
+### Ingest Commerce version 1
+# @name ingestCommerceV1
+POST {{baseUrl}}/api/v1/tenants/{{createRetailCo.response.body.$.id}}/sources/{{registerCommerce.response.body.$.id}}/events
+Accept: application/json
+Content-Type: application/json
+
+{
+  "externalEventId": "ORD-EVT-001",
+  "eventType": "customer.created",
+  "payload": {
+    "customerId": "BUY-501",
+    "name": "Alex S.",
+    "email": "alex@example.com",
+    "sourceVersion": 1
+  }
+}
+
+### Check the CRM version 1 receipt
+# Repeat until the response status field is COMPLETED.
+# @name checkCrmV1
+GET {{baseUrl}}/api/v1/tenants/{{createRetailCo.response.body.$.id}}/sources/{{registerCrm.response.body.$.id}}/events/{{ingestCrmV1.response.body.$.id}}
+Accept: application/json
+
+### Check the Commerce version 1 receipt
+# Repeat until the response status field is COMPLETED. Then run the SQL lookup in docs/RETAILCO_IDENTITY_EXPERIMENT.md and set both source customer ID variables.
+# @name checkCommerceV1
+GET {{baseUrl}}/api/v1/tenants/{{createRetailCo.response.body.$.id}}/sources/{{registerCommerce.response.body.$.id}}/events/{{ingestCommerceV1.response.body.$.id}}
+Accept: application/json
+
+### Read the CRM projection
+# Set crmSourceCustomerId to the customers.id for CUS-101 from the SQL checkpoint.
+# @name readCrmProjection
+GET {{baseUrl}}/api/v1/tenants/{{createRetailCo.response.body.$.id}}/sources/{{registerCrm.response.body.$.id}}/customers/{{crmSourceCustomerId}}
+Accept: application/json
+
+### Read the Commerce projection
+# Set commerceSourceCustomerId to the customers.id for BUY-501 from the SQL checkpoint.
+# @name readCommerceProjection
+GET {{baseUrl}}/api/v1/tenants/{{createRetailCo.response.body.$.id}}/sources/{{registerCommerce.response.body.$.id}}/customers/{{commerceSourceCustomerId}}
+Accept: application/json
+
+### Create the canonical customer from CRM
+# @name createCanonicalCustomer
+POST {{baseUrl}}/api/v1/tenants/{{createRetailCo.response.body.$.id}}/canonical-customers
+Accept: application/json
+Content-Type: application/json
+
+{
+  "sourceCustomerId": "{{crmSourceCustomerId}}",
+  "evidenceRef": "RETAILCO-CASE-001"
+}
+
+### Link the Commerce projection
+# @name linkCommerceProjection
+PUT {{baseUrl}}/api/v1/tenants/{{createRetailCo.response.body.$.id}}/canonical-customers/{{createCanonicalCustomer.response.body.$.id}}/identities/{{commerceSourceCustomerId}}
+Accept: application/json
+Content-Type: application/json
+
+{
+  "evidenceRef": "RETAILCO-CASE-001"
+}
+
+### Save the canonical context before the update
+# Run this before sending CRM version 2. The tests save the baseline context for the final comparison.
+# @name readInitialContext
+GET {{baseUrl}}/api/v1/tenants/{{createRetailCo.response.body.$.id}}/canonical-customers/{{createCanonicalCustomer.response.body.$.id}}
+Accept: application/json
+
+### Ingest CRM version 2
+# @name ingestCrmV2
+POST {{baseUrl}}/api/v1/tenants/{{createRetailCo.response.body.$.id}}/sources/{{registerCrm.response.body.$.id}}/events
+Accept: application/json
+Content-Type: application/json
+
+{
+  "externalEventId": "CRM-EVT-002",
+  "eventType": "customer.updated",
+  "payload": {
+    "customerId": "CUS-101",
+    "name": "Alex Johnson",
+    "email": "alex.new@example.com",
+    "sourceVersion": 2
+  }
+}
+
+### Check the CRM version 2 receipt
+# Repeat until the response status field is COMPLETED.
+# @name checkCrmV2
+GET {{baseUrl}}/api/v1/tenants/{{createRetailCo.response.body.$.id}}/sources/{{registerCrm.response.body.$.id}}/events/{{ingestCrmV2.response.body.$.id}}
+Accept: application/json
+
+### Compare canonical context after the CRM update
+# @name readUpdatedContext
+GET {{baseUrl}}/api/v1/tenants/{{createRetailCo.response.body.$.id}}/canonical-customers/{{createCanonicalCustomer.response.body.$.id}}
+Accept: application/json

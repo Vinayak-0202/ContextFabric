@@ -1,5 +1,7 @@
 package com.contextfabric.ingestion;
 
+import java.io.StringWriter;
+import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Optional;
@@ -8,6 +10,8 @@ import java.util.UUID;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
+import tools.jackson.core.JsonGenerator;
+import tools.jackson.core.util.JsonGeneratorDelegate;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -45,11 +49,29 @@ public class JdbcRawEventRepository implements RawEventRepository {
                 .param("sourceId", event.sourceId())
                 .param("externalEventId", event.externalEventId())
                 .param("eventType", event.eventType())
-                .param("payload", jsonMapper.writeValueAsString(event.payload()))
+                .param("payload", serializePayload(event.payload()))
                 .param("status", event.status().name())
                 .param("receivedAt", event.receivedAt().atOffset(ZoneOffset.UTC))
                 .query(RECEIPT_MAPPER)
                 .optional();
+    }
+
+    private String serializePayload(ObjectNode payload) {
+        StringWriter output = new StringWriter();
+        try (JsonGenerator generator = new JsonGeneratorDelegate(jsonMapper.createGenerator(output)) {
+            @Override
+            public JsonGenerator writeNumber(BigDecimal value) {
+                // Keep a fractional digit when JSONB would print a decimal such as 2e0 as an integer.
+                // Larger magnitudes already fail 64-bit validation, so avoid expanding those exponents here.
+                if (value.scale() <= 0 && (value.signum() == 0 || value.precision() - (long) value.scale() <= 19)) {
+                    return super.writeNumber(value.setScale(1));
+                }
+                return super.writeNumber(value);
+            }
+        }) {
+            jsonMapper.writeValue(generator, payload);
+        }
+        return output.toString();
     }
 
     @Override
