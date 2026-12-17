@@ -364,21 +364,21 @@ Manual membership links use customers.id. The activity join uses tenant, source 
 
 Start future resolution with tenant-local suggestions and recorded evidence. Never infer membership from name or email alone. Permit automation only for a trusted shared identifier under an explicit tenant rule. Recheck evidence and locks before applying a decision. Preserve manual decisions and record corrections. A wrong link can reveal another person's activity.
 
-### M7a proposed decisions
+### M7a implementation decisions
 
 | ID | Status | Decision |
 | --- | --- | --- |
-| D047 | Proposed | Fetch one CRM changes page per manual call using Java HttpClient and a configured local mock URL. Keep HTTP outside the database transaction. |
-| D048 | Proposed | Reuse IngestionService.ingest with stable provider change IDs, validated envelopes and full snapshots. Count durable receipts separately from completed projections. |
-| D049 | Proposed | V7 checkpoint per tenant, source and stream. Use an opaque cursor and revision. Initialize revision 0 before fetch. In one short READ COMMITTED transaction ingest the page and conditionally advance the revision. Throw on stale revision to roll back. |
+| D047 | Implemented | A manual call fetches one page from the configured mock CRM using a shared Java HTTP client. The fetch and validation run outside the page transaction. |
+| D048 | Implemented | The adapter validates mapped requests and full customer snapshots. Ingestion uses stable provider change IDs. The independent worker handles projections. |
+| D049 | Implemented | V7 stores an opaque cursor and revision per tenant, source and stream. The page writer inserts receipts and advances the revision together in a Read Committed transaction. |
 
 ### Assignment and evidence
 
-- [ ] Restore processing opt-in and run the scheduler smoke test with explicit enablement.
-- [ ] Create a local CRM changes endpoint with two pages and a stable end cursor. Distinguish an empty successful poll from a failed request.
-- [ ] Implement client, adapter, orchestration service and separate transactional writer. Validate tenant/source before HTTP. Validate mapped requests explicitly because internal calls bypass MVC validation.
-- [ ] POST /api/v1/tenants/{tenantId}/sources/{sourceId}/sync/customer-changes in the local lab. Return fetched, inserted, duplicates and hasMore.
-- [ ] Test replay, restart, malformed envelope, timeout, 429, 503, changed payload under reused ID, concurrent sync and isolation. Prove a later conflict rolls back earlier inserts on that page.
-- [ ] Run a CRM version 2 update through the worker. Show unchanged mapping and visible new customer details. Capture receipts and checkpoint revisions, then run mvn verify.
+- [x] Restored opt-in processing and verified the explicitly enabled scheduler smoke test.
+- [x] Added a separate mock CRM, configurable HTTP client, event adapter, checkpoint repository and transactional page writer.
+- [x] Verified `POST /api/v1/tenants/{tenantId}/sources/{sourceId}/sync/customer-changes` and its response counts. The [Postman lab](CRM_SYNC.md) includes the SQL checkpoints.
+- [x] Tested duplicate delivery, malformed envelopes, timeout, rate limiting, 503, tenant and source isolation, and concurrent writers. A conflict on the second of three changes preserved the existing receipt, rolled back the first insert, skipped the third and retained the prior checkpoint.
+- [x] Ran the eight Postman requests against an isolated PostgreSQL database and the standalone mock. Restarted the application after revision 1 at `cursor-002`. The next sync accepted one update at revision 2. The worker updated CUS-101 to version 2 and preserved the canonical link. The empty poll kept `cursor-003` at revision 3. All three receipts reached `COMPLETED`.
+- [x] Maven verify passed 148 tests, including 16 connector integration tests, with zero failures, errors or skips.
 
 Interview question — What happens when the process crashes after the database commits but before the HTTP caller receives a response? Explain how to distinguish retrying a page from requesting the next page.

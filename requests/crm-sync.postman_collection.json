@@ -1,0 +1,355 @@
+{
+  "info": {
+    "name": "ContextFabric | Incremental CRM sync",
+    "description": "Start the standalone mock on port 9090 and enable the ContextFabric worker. Send requests in order with the default page size of two. After request 3, use the SQL in docs/CRM_SYNC.md to set sourceCustomerId. To test restart, restart only ContextFabric between requests 5 and 6.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:8081",
+      "type": "string"
+    },
+    {
+      "key": "tenantId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "sourceId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "sourceCustomerId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "canonicalCustomerId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "linkedAt",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Register a fresh tenant",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/v1/tenants",
+        "description": "Start a new run once per tenant.",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"CRM Sync Lab\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 201\", () => pm.expect(pm.response.code).to.equal(201));",
+              "if (pm.response.code === 201) {",
+              "    const body = pm.response.json();",
+              "    pm.collectionVariables.set(\"tenantId\", body.id);",
+              "    for (const key of [\"sourceId\",\"sourceCustomerId\",\"canonicalCustomerId\",\"linkedAt\"]) {",
+              "        pm.collectionVariables.set(key, \"\");",
+              "    }",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Register a REST source",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/v1/tenants/{{tenantId}}/sources",
+        "description": "Use this source for all three calls.",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"Mock CRM\",\n  \"type\": \"REST\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 201\", () => pm.expect(pm.response.code).to.equal(201));",
+              "if (pm.response.code === 201) {",
+              "    const body = pm.response.json();",
+              "    pm.test(\"Source is a REST integration\", () => pm.expect(body.type).to.equal(\"REST\"));",
+              "    pm.collectionVariables.set(\"sourceId\", body.id);",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Sync two customer creations",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/v1/tenants/{{tenantId}}/sources/{{sourceId}}/sync/customer-changes",
+        "description": "Pull exactly one page. The expected counts use the default limit of two and the normal CRM fixture.",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.expect(pm.response.code).to.equal(200));",
+              "if (pm.response.code === 200) {",
+              "    const body = pm.response.json();",
+              "    pm.test(\"Page 1 accepted\", () => {",
+              "        pm.expect(body.stream).to.equal(\"customer-changes\");",
+              "        pm.expect(body.fetched).to.equal(2);",
+              "        pm.expect(body.inserted).to.equal(2);",
+              "        pm.expect(body.duplicates).to.equal(0);",
+              "        pm.expect(body.hasMore).to.equal(true);",
+              "        pm.expect(body.checkpointRevision).to.equal(1);",
+              "    });",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Create the canonical customer from CUS-101",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/v1/tenants/{{tenantId}}/canonical-customers",
+        "description": "Wait for processing. Use the lab SQL to set sourceCustomerId from customers.id for CUS-101, then send once.",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"sourceCustomerId\": \"{{sourceCustomerId}}\",\n  \"evidenceRef\": \"CRM-SYNC-LAB-001\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 201\", () => pm.expect(pm.response.code).to.equal(201));",
+              "if (pm.response.code === 201) {",
+              "    const body = pm.response.json();",
+              "    pm.collectionVariables.set(\"canonicalCustomerId\", body.id);",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Save the linked version 1 snapshot",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/v1/tenants/{{tenantId}}/canonical-customers/{{canonicalCustomerId}}/context",
+        "description": "Repeat this GET until the worker projects the expected version.",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.expect(pm.response.code).to.equal(200));",
+              "if (pm.response.code === 200) {",
+              "    const body = pm.response.json();",
+              "    pm.test(\"CUS-101 version 1 is linked\", () => {",
+              "        pm.expect(body.identities.length).to.equal(1);",
+              "        const customer = body.identities[0];",
+              "        pm.expect(customer.sourceId).to.equal(pm.collectionVariables.get(\"sourceId\"));",
+              "        pm.expect(customer.sourceCustomerId).to.equal(pm.collectionVariables.get(\"sourceCustomerId\"));",
+              "        pm.expect(customer.externalCustomerId).to.equal(\"CUS-101\");",
+              "        pm.expect(customer.sourceVersion).to.equal(1);",
+              "        pm.expect(customer.email).to.equal(\"alex@example.com\");",
+              "        pm.collectionVariables.set(\"linkedAt\", customer.linkedAt);",
+              "    });",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "6. Sync the version 2 update",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/v1/tenants/{{tenantId}}/sources/{{sourceId}}/sync/customer-changes",
+        "description": "Pull exactly one page. The expected counts use the default limit of two and the normal CRM fixture.",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.expect(pm.response.code).to.equal(200));",
+              "if (pm.response.code === 200) {",
+              "    const body = pm.response.json();",
+              "    pm.test(\"Page 2 accepted\", () => {",
+              "        pm.expect(body.stream).to.equal(\"customer-changes\");",
+              "        pm.expect(body.fetched).to.equal(1);",
+              "        pm.expect(body.inserted).to.equal(1);",
+              "        pm.expect(body.duplicates).to.equal(0);",
+              "        pm.expect(body.hasMore).to.equal(false);",
+              "        pm.expect(body.checkpointRevision).to.equal(2);",
+              "    });",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "7. Check version 2 and the original identity link",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/v1/tenants/{{tenantId}}/canonical-customers/{{canonicalCustomerId}}/context",
+        "description": "Repeat this GET until the worker projects the expected version.",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.expect(pm.response.code).to.equal(200));",
+              "if (pm.response.code === 200) {",
+              "    const body = pm.response.json();",
+              "    pm.test(\"CUS-101 version 2 is linked\", () => {",
+              "        pm.expect(body.identities.length).to.equal(1);",
+              "        const customer = body.identities[0];",
+              "        pm.expect(customer.sourceId).to.equal(pm.collectionVariables.get(\"sourceId\"));",
+              "        pm.expect(customer.sourceCustomerId).to.equal(pm.collectionVariables.get(\"sourceCustomerId\"));",
+              "        pm.expect(customer.externalCustomerId).to.equal(\"CUS-101\");",
+              "        pm.expect(customer.sourceVersion).to.equal(2);",
+              "        pm.expect(customer.email).to.equal(\"alex.new@example.com\");",
+              "        pm.expect(customer.linkedAt).to.equal(pm.collectionVariables.get(\"linkedAt\"));",
+              "    });",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "8. Poll again and verify the empty page",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/v1/tenants/{{tenantId}}/sources/{{sourceId}}/sync/customer-changes",
+        "description": "Pull exactly one page. The expected counts use the default limit of two and the normal CRM fixture.",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.expect(pm.response.code).to.equal(200));",
+              "if (pm.response.code === 200) {",
+              "    const body = pm.response.json();",
+              "    pm.test(\"Page 3 accepted\", () => {",
+              "        pm.expect(body.stream).to.equal(\"customer-changes\");",
+              "        pm.expect(body.fetched).to.equal(0);",
+              "        pm.expect(body.inserted).to.equal(0);",
+              "        pm.expect(body.duplicates).to.equal(0);",
+              "        pm.expect(body.hasMore).to.equal(false);",
+              "        pm.expect(body.checkpointRevision).to.equal(3);",
+              "    });",
+              "}"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -64,6 +64,10 @@ Start Docker and run `.\mvnw.cmd verify` from the project root. On Linux or macO
 
 The suite covers tenant onboarding, source registration and lookup, tenant isolation, ingestion, customer projection, and worker claim and recovery behavior. Use `.\mvnw.cmd -Dtest=SourceServiceTests test` for concurrent source registration and rollback, or `.\mvnw.cmd "-Dtest=EventWorkRepositoryTests,EventWorkerTests,CustomerProjectionTests" test` for processing.
 
+## Pull CRM customer changes
+
+Use the [manual CRM sync lab](docs/CRM_SYNC.md) and [Postman collection](requests/crm-sync.postman_collection.json) to fetch one changes page at a time. Register a REST source and call `POST /api/v1/tenants/{tenantId}/sources/{sourceId}/sync/customer-changes`. The checkpoint advances in the transaction that accepts the page. The existing worker projects those receipts asynchronously.
+
 ## Run the processing worker locally
 
 Scheduling is disabled by default. In PowerShell, enable it before starting ContextFabric.
