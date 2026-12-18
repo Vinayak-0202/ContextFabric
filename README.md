@@ -68,6 +68,8 @@ The suite covers tenant onboarding, source registration and lookup, tenant isola
 
 Use the [manual CRM sync lab](docs/CRM_SYNC.md) and [Postman collection](requests/crm-sync.postman_collection.json) to fetch one changes page at a time. Register a REST source and call `POST /api/v1/tenants/{tenantId}/sources/{sourceId}/sync/customer-changes`. The checkpoint advances in the transaction that accepts the page. The existing worker projects those receipts asynchronously.
 
+For [automatic CRM synchronization](docs/CRM_SYNC.md#automatic-synchronization), enable the connector poller and configure each REST source through `PUT /api/v1/tenants/{tenantId}/sources/{sourceId}/sync/customer-changes/schedule`. GET on the same path returns the next run, last success and retry state. Follow the [Day 19 testing guide](docs/DAY19_SCHEDULER.md) with the [scheduler Postman collection](requests/day19-scheduler.postman_collection.json) to check automatic paging, provider failures, restart recovery and the 22 acceptance criteria.
+
 ## Receive signed webhooks
 
 Import the [signed webhook Postman collection](requests/webhook.postman_collection.json) and follow the [step-by-step guide](docs/WEBHOOK_POSTMAN.md). It covers source registration, local signing keys, delivery, retries, rejection tests and unified context. The [Java sender lab](docs/WEBHOOK.md) exercises the same endpoint at `POST /api/v1/tenants/{tenantId}/sources/{sourceId}/webhooks`.

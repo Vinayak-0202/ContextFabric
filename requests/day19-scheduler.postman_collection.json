@@ -1,0 +1,1805 @@
+{
+  "info": {
+    "name": "ContextFabric | Day 19 durable CRM schedules",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Open docs/DAY19_SCHEDULER.md. Use Send in numerical order, with no environment selected. Start the normal CRM and both schedulers first. Pause for a SQL lookup after 20, change CRM modes before the failure folders and restart the app before recovery. Repeat GET requests while asynchronous work is pending. A failed assertion on a pending GET means the condition is still outstanding. Use the PostgreSQL tests in the guide for lock, fencing and rollback checks."
+  },
+  "variable": [
+    {
+      "key": "labBaseUrl",
+      "type": "string",
+      "value": "http://127.0.0.1:8081"
+    },
+    {
+      "key": "labTenantId",
+      "type": "string",
+      "value": ""
+    },
+    {
+      "key": "labOtherTenantId",
+      "type": "string",
+      "value": ""
+    },
+    {
+      "key": "labSourceId",
+      "type": "string",
+      "value": ""
+    },
+    {
+      "key": "labWebhookId",
+      "type": "string",
+      "value": ""
+    },
+    {
+      "key": "labLinkSourceId",
+      "type": "string",
+      "value": ""
+    },
+    {
+      "key": "labCustomerId",
+      "type": "string",
+      "value": ""
+    },
+    {
+      "key": "labCanonicalId",
+      "type": "string",
+      "value": ""
+    },
+    {
+      "key": "labLinkedAt",
+      "type": "string",
+      "value": ""
+    },
+    {
+      "key": "labFirstEventId",
+      "type": "string",
+      "value": ""
+    },
+    {
+      "key": "labDueAt",
+      "type": "string",
+      "value": ""
+    },
+    {
+      "key": "labSuccessAt",
+      "type": "string",
+      "value": ""
+    },
+    {
+      "key": "labFailureCount",
+      "type": "string",
+      "value": ""
+    },
+    {
+      "key": "labRetryAt",
+      "type": "string",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "A | Fresh lab",
+      "description": "Run once. Use the normal CRM with both pollers enabled. All generated IDs stay in this collection.",
+      "item": [
+        {
+          "name": "01. Check local health",
+          "request": {
+            "method": "GET",
+            "url": "{{labBaseUrl}}/actuator/health",
+            "description": "Verify the local app is up.",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json, application/problem+json"
+              }
+            ]
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    pm.test(\"Check local health\", () => {",
+                  "        pm.expect(body.status).to.equal(\"UP\");",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "02. Create RetailCo lab tenant",
+          "request": {
+            "method": "POST",
+            "url": "{{labBaseUrl}}/api/v1/tenants",
+            "description": "Begin a new run. This resets saved IDs. Finish the prior run by pausing both sources.",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json, application/problem+json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"RetailCo Day 19\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+                  "if (pm.response.code === 201) {",
+                  "    const body = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    pm.test(\"Create RetailCo lab tenant\", () => {",
+                  "        for (const key of [\"labOtherTenantId\",\"labSourceId\",\"labWebhookId\",\"labLinkSourceId\",\"labCustomerId\",\"labCanonicalId\",\"labLinkedAt\",\"labFirstEventId\",\"labDueAt\",\"labSuccessAt\",\"labFailureCount\",\"labRetryAt\"]) vars.set(key, \"\");",
+                  "        pm.expect(body.id).to.be.a(\"string\").and.not.empty;",
+                  "        vars.set(\"labTenantId\", body.id);",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "03. Create a second tenant",
+          "request": {
+            "method": "POST",
+            "url": "{{labBaseUrl}}/api/v1/tenants",
+            "description": "Only used to test ownership.",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json, application/problem+json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Day 19 isolation check\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+                  "if (pm.response.code === 201) {",
+                  "    const body = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    pm.test(\"Create a second tenant\", () => {",
+                  "        pm.expect(body.id).not.to.equal(vars.get(\"labTenantId\"));",
+                  "        pm.expect(body.id).to.be.a(\"string\").and.not.empty;",
+                  "        vars.set(\"labOtherTenantId\", body.id);",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "04. Register Primary CRM",
+          "request": {
+            "method": "POST",
+            "url": "{{labBaseUrl}}/api/v1/tenants/{{labTenantId}}/sources",
+            "description": "Save labSourceId for this lab.",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json, application/problem+json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Primary CRM\",\n  \"type\": \"REST\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+                  "if (pm.response.code === 201) {",
+                  "    const body = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    pm.test(\"Register Primary CRM\", () => {",
+                  "        pm.expect(body.tenantId).to.equal(vars.get(\"labTenantId\"));",
+                  "        pm.expect(body.type).to.equal(\"REST\");",
+                  "        pm.expect(body.status).to.equal(\"REGISTERED\");",
+                  "        pm.expect(body.id).to.be.a(\"string\").and.not.empty;",
+                  "        vars.set(\"labSourceId\", body.id);",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "05. Register Support",
+          "request": {
+            "method": "POST",
+            "url": "{{labBaseUrl}}/api/v1/tenants/{{labTenantId}}/sources",
+            "description": "Save labWebhookId for this lab.",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json, application/problem+json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Support\",\n  \"type\": \"WEBHOOK\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+                  "if (pm.response.code === 201) {",
+                  "    const body = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    pm.test(\"Register Support\", () => {",
+                  "        pm.expect(body.tenantId).to.equal(vars.get(\"labTenantId\"));",
+                  "        pm.expect(body.type).to.equal(\"WEBHOOK\");",
+                  "        pm.expect(body.status).to.equal(\"REGISTERED\");",
+                  "        pm.expect(body.id).to.be.a(\"string\").and.not.empty;",
+                  "        vars.set(\"labWebhookId\", body.id);",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "06. Register Secondary CRM",
+          "request": {
+            "method": "POST",
+            "url": "{{labBaseUrl}}/api/v1/tenants/{{labTenantId}}/sources",
+            "description": "Save labLinkSourceId for this lab.",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json, application/problem+json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Secondary CRM\",\n  \"type\": \"REST\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+                  "if (pm.response.code === 201) {",
+                  "    const body = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    pm.test(\"Register Secondary CRM\", () => {",
+                  "        pm.expect(body.tenantId).to.equal(vars.get(\"labTenantId\"));",
+                  "        pm.expect(body.type).to.equal(\"REST\");",
+                  "        pm.expect(body.status).to.equal(\"REGISTERED\");",
+                  "        pm.expect(body.id).to.be.a(\"string\").and.not.empty;",
+                  "        vars.set(\"labLinkSourceId\", body.id);",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "B | Ownership, validation and idempotency",
+      "description": "Expected 400 and 404 responses pass these tests. All successful writes in this folder keep the job disabled.",
+      "item": [
+        {
+          "name": "07. Check unconfigured schedule",
+          "request": {
+            "method": "GET",
+            "url": "{{labBaseUrl}}/api/v1/tenants/{{labTenantId}}/sources/{{labSourceId}}/sync/customer-changes/schedule",
+            "description": "A registered REST source starts without a schedule.",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json, application/problem+json"
+              }
+            ]
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 404\", () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "08. Reject an unknown source",
+          "request": {
+            "method": "PUT",
+            "url": "{{labBaseUrl}}/api/v1/tenants/{{labTenantId}}/sources/00000000-0000-0000-0000-000000000000/sync/customer-changes/schedule",
+            "description": "A nonexistent UUID must fail.",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json, application/problem+json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": false,\n  \"intervalSeconds\": 30\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 404\", () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "09. Reject cross-tenant write",
+          "request": {
+            "method": "PUT",
+            "url": "{{labBaseUrl}}/api/v1/tenants/{{labOtherTenantId}}/sources/{{labSourceId}}/sync/customer-changes/schedule",
+            "description": "The primary source belongs to the first tenant.",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json, application/problem+json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": false,\n  \"intervalSeconds\": 30\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 404\", () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "10. Reject a WEBHOOK source",
+          "request": {
+            "method": "PUT",
+            "url": "{{labBaseUrl}}/api/v1/tenants/{{labTenantId}}/sources/{{labWebhookId}}/sync/customer-changes/schedule",
+            "description": "Only registered REST sources support pulling.",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json, application/problem+json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": false,\n  \"intervalSeconds\": 30\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 400\", () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "11. Reject 4 seconds",
+          "request": {
+            "method": "PUT",
+            "url": "{{labBaseUrl}}/api/v1/tenants/{{labTenantId}}/sources/{{labSourceId}}/sync/customer-changes/schedule",
+            "description": "Allowed range is 5 through 3600 seconds inclusive.",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json, application/problem+json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": false,\n  \"intervalSeconds\": 4\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 400\", () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "12. Reject 3601 seconds",
+          "request": {
+            "method": "PUT",
+            "url": "{{labBaseUrl}}/api/v1/tenants/{{labTenantId}}/sources/{{labSourceId}}/sync/customer-changes/schedule",
+            "description": "Allowed range is 5 through 3600 seconds inclusive.",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json, application/problem+json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": false,\n  \"intervalSeconds\": 3601\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 400\", () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "13. Create a paused schedule",
+          "request": {
+            "method": "PUT",
+            "url": "{{labBaseUrl}}/api/v1/tenants/{{labTenantId}}/sources/{{labSourceId}}/sync/customer-changes/schedule",
+            "description": "Save the initial deadline for comparison.",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json, application/problem+json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": false,\n  \"intervalSeconds\": 30\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    pm.test(\"Create a paused schedule\", () => {",
+                  "        pm.expect(body.tenantId).to.equal(vars.get(\"labTenantId\"));",
+                  "        pm.expect(body.sourceId).to.equal(vars.get(\"labSourceId\"));",
+                  "        pm.expect(body.streamName).to.equal(\"customer-changes\");",
+                  "        pm.expect(body.enabled).to.equal(false);",
+                  "        pm.expect(body.intervalSeconds).to.equal(30);",
+                  "        pm.expect(body).not.to.have.property(\"leaseToken\");",
+                  "        pm.expect(Date.parse(body.nextRunAt)).to.be.a(\"number\").and.satisfy(Number.isFinite);",
+                  "        vars.set(\"labDueAt\", body.nextRunAt);",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "14. Repeat the identical PUT",
+          "request": {
+            "method": "PUT",
+            "url": "{{labBaseUrl}}/api/v1/tenants/{{labTenantId}}/sources/{{labSourceId}}/sync/customer-changes/schedule",
+            "description": "The original due time must be preserved.",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json, application/problem+json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": false,\n  \"intervalSeconds\": 30\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    pm.test(\"Repeat the identical PUT\", () => {",
+                  "        pm.expect(body.tenantId).to.equal(vars.get(\"labTenantId\"));",
+                  "        pm.expect(body.sourceId).to.equal(vars.get(\"labSourceId\"));",
+                  "        pm.expect(body.streamName).to.equal(\"customer-changes\");",
+                  "        pm.expect(body.enabled).to.equal(false);",
+                  "        pm.expect(body.intervalSeconds).to.equal(30);",
+                  "        pm.expect(body).not.to.have.property(\"leaseToken\");",
+                  "        pm.expect(Date.parse(body.nextRunAt)).to.be.a(\"number\").and.satisfy(Number.isFinite);",
+                  "        pm.expect(body.nextRunAt).to.equal(vars.get(\"labDueAt\"));",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "15. Read the saved schedule",
+          "request": {
+            "method": "GET",
+            "url": "{{labBaseUrl}}/api/v1/tenants/{{labTenantId}}/sources/{{labSourceId}}/sync/customer-changes/schedule",
+            "description": "The job remains paused with its original deadline.",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json, application/problem+json"
+              }
+            ]
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    pm.test(\"Read the saved schedule\", () => {",
+                  "        pm.expect(body.tenantId).to.equal(vars.get(\"labTenantId\"));",
+                  "        pm.expect(body.sourceId).to.equal(vars.get(\"labSourceId\"));",
+                  "        pm.expect(body.streamName).to.equal(\"customer-changes\");",
+                  "        pm.expect(body.enabled).to.equal(false);",
+                  "        pm.expect(body.intervalSeconds).to.equal(30);",
+                  "        pm.expect(body).not.to.have.property(\"leaseToken\");",
+                  "        pm.expect(Date.parse(body.nextRunAt)).to.be.a(\"number\").and.satisfy(Number.isFinite);",
+                  "        pm.expect(body.nextRunAt).to.equal(vars.get(\"labDueAt\"));",
+                  "        pm.expect(body.lastSuccessAt).to.equal(null);",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "16. Reject cross-tenant read",
+          "request": {
+            "method": "GET",
+            "url": "{{labBaseUrl}}/api/v1/tenants/{{labOtherTenantId}}/sources/{{labSourceId}}/sync/customer-changes/schedule",
+            "description": "A genuine schedule is hidden from another tenant.",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json, application/problem+json"
+              }
+            ]
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 404\", () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "C | Automatic pull and empty poll",
+      "description": "Keep the mock in normal mode. Use SQL A from the guide to see the two pages and the empty poll. Allow 30 seconds after 18 for 19.",
+      "item": [
+        {
+          "name": "17. Enable Primary CRM",
+          "request": {
+            "method": "PUT",
+            "url": "{{labBaseUrl}}/api/v1/tenants/{{labTenantId}}/sources/{{labSourceId}}/sync/customer-changes/schedule",
+            "description": "Eligible on the next tick. No manual POST is used on this source.",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json, application/problem+json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": true,\n  \"intervalSeconds\": 30\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    pm.test(\"Enable Primary CRM\", () => {",
+                  "        pm.expect(body.tenantId).to.equal(vars.get(\"labTenantId\"));",
+                  "        pm.expect(body.sourceId).to.equal(vars.get(\"labSourceId\"));",
+                  "        pm.expect(body.streamName).to.equal(\"customer-changes\");",
+                  "        pm.expect(body.enabled).to.equal(true);",
+                  "        pm.expect(body.intervalSeconds).to.equal(30);",
+                  "        pm.expect(body).not.to.have.property(\"leaseToken\");",
+                  "        pm.expect(Date.parse(body.nextRunAt)).to.be.a(\"number\").and.satisfy(Number.isFinite);",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "18. Observe the normal interval",
+          "request": {
+            "method": "GET",
+            "url": "{{labBaseUrl}}/api/v1/tenants/{{labTenantId}}/sources/{{labSourceId}}/sync/customer-changes/schedule",
+            "description": "Repeat until both pages have committed. Confirm cursor-003 and three receipts in SQL A.",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json, application/problem+json"
+              }
+            ]
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    pm.test(\"Observe the normal interval\", () => {",
+                  "        pm.expect(body.tenantId).to.equal(vars.get(\"labTenantId\"));",
+                  "        pm.expect(body.sourceId).to.equal(vars.get(\"labSourceId\"));",
+                  "        pm.expect(body.streamName).to.equal(\"customer-changes\");",
+                  "        pm.expect(body.enabled).to.equal(true);",
+                  "        pm.expect(body.intervalSeconds).to.equal(30);",
+                  "        pm.expect(body).not.to.have.property(\"leaseToken\");",
+                  "        pm.expect(Date.parse(body.nextRunAt)).to.be.a(\"number\").and.satisfy(Number.isFinite);",
+                  "        pm.expect(body.lastSuccessAt, \"Wait for the scheduler and send this GET again\").to.be.a(\"string\");",
+                  "        pm.expect(body.consecutiveFailures).to.equal(0);",
+                  "        pm.expect(body.lastErrorCode).to.equal(null);",
+                  "        pm.expect(Date.parse(body.nextRunAt) - Date.parse(body.lastSuccessAt), \"Wait for the last page\").to.equal(30000);",
+                  "        vars.set(\"labSuccessAt\", body.lastSuccessAt);",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "19. Confirm another successful poll",
+          "request": {
+            "method": "GET",
+            "url": "{{labBaseUrl}}/api/v1/tenants/{{labTenantId}}/sources/{{labSourceId}}/sync/customer-changes/schedule",
+            "description": "After 30 seconds verify a later success. In SQL A check revision increased with the same cursor and receipt count.",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json, application/problem+json"
+              }
+            ]
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    pm.test(\"Confirm another successful poll\", () => {",
+                  "        pm.expect(body.tenantId).to.equal(vars.get(\"labTenantId\"));",
+                  "        pm.expect(body.sourceId).to.equal(vars.get(\"labSourceId\"));",
+                  "        pm.expect(body.streamName).to.equal(\"customer-changes\");",
+                  "        pm.expect(body.enabled).to.equal(true);",
+                  "        pm.expect(body.intervalSeconds).to.equal(30);",
+                  "        pm.expect(body).not.to.have.property(\"leaseToken\");",
+                  "        pm.expect(Date.parse(body.nextRunAt)).to.be.a(\"number\").and.satisfy(Number.isFinite);",
+                  "        pm.expect(body.lastSuccessAt, \"Wait for the scheduler and send this GET again\").to.be.a(\"string\");",
+                  "        pm.expect(body.consecutiveFailures).to.equal(0);",
+                  "        pm.expect(body.lastErrorCode).to.equal(null);",
+                  "        pm.expect(Date.parse(body.nextRunAt) - Date.parse(body.lastSuccessAt), \"Wait for the last page\").to.equal(30000);",
+                  "        pm.expect(Date.parse(body.lastSuccessAt)).to.be.above(Date.parse(vars.get(\"labSuccessAt\")));",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "D | Identity through a scheduled update",
+      "description": "Make exactly one manual call on Secondary CRM. After 20 use SQL B to copy customers.id into labCustomerId. The primary source remains automatic.",
+      "item": [
+        {
+          "name": "20. Seed Secondary CRM once",
+          "request": {
+            "method": "POST",
+            "url": "{{labBaseUrl}}/api/v1/tenants/{{labTenantId}}/sources/{{labLinkSourceId}}/sync/customer-changes",
+            "description": "Run once on a fresh source. This pauses the experiment at version 1 until you explicitly enable its schedule.",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json, application/problem+json"
+              }
+            ]
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    pm.test(\"Seed Secondary CRM once\", () => {",
+                  "        pm.expect(body.checkpointRevision).to.equal(1);",
+                  "        pm.expect(body.inserted).to.equal(2);",
+                  "        pm.expect(body.hasMore).to.equal(true);",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "21. Verify version 1 projection",
+          "request": {
+            "method": "GET",
+            "url": "{{labBaseUrl}}/api/v1/tenants/{{labTenantId}}/sources/{{labLinkSourceId}}/customers/{{labCustomerId}}",
+            "description": "Use the customer projection UUID returned by SQL B.",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json, application/problem+json"
+              }
+            ]
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get(\"labCustomerId\")) throw new Error(\"Set labCustomerId from SQL B in docs/DAY19_SCHEDULER.md after request 20.\");"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    pm.test(\"Verify version 1 projection\", () => {",
+                  "        pm.expect(body.sourceId).to.equal(vars.get(\"labLinkSourceId\"));",
+                  "        pm.expect(body.externalCustomerId).to.equal(\"CUS-101\");",
+                  "        pm.expect(body.sourceVersion).to.equal(1);",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "22. Create canonical identity",
+          "request": {
+            "method": "POST",
+            "url": "{{labBaseUrl}}/api/v1/tenants/{{labTenantId}}/canonical-customers",
+            "description": "Link the secondary CRM projection before enabling the automatic update.",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json, application/problem+json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sourceCustomerId\": \"{{labCustomerId}}\",\n  \"evidenceRef\": \"DAY19-CRM-CHECK\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get(\"labCustomerId\")) throw new Error(\"Set labCustomerId from SQL B in docs/DAY19_SCHEDULER.md after request 20.\");"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+                  "if (pm.response.code === 201) {",
+                  "    const body = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    pm.test(\"Create canonical identity\", () => {",
+                  "        pm.expect(body.id).to.be.a(\"string\").and.not.empty;",
+                  "        vars.set(\"labCanonicalId\", body.id);",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "23. Capture the original identity",
+          "request": {
+            "method": "GET",
+            "url": "{{labBaseUrl}}/api/v1/tenants/{{labTenantId}}/canonical-customers/{{labCanonicalId}}/context",
+            "description": "Store the original link time and event UUID.",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json, application/problem+json"
+              }
+            ]
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    pm.test(\"Capture the original identity\", () => {",
+                  "        pm.expect(body.canonicalCustomerId).to.equal(vars.get(\"labCanonicalId\"));",
+                  "        pm.expect(body.tenantId).to.equal(vars.get(\"labTenantId\"));",
+                  "        const row = body.identities.find(i => i.sourceId === vars.get(\"labLinkSourceId\") && i.externalCustomerId === \"CUS-101\");",
+                  "        pm.expect(row).to.be.an(\"object\");",
+                  "        pm.expect(row.sourceCustomerId).to.equal(vars.get(\"labCustomerId\"));",
+                  "        pm.expect(row.sourceVersion).to.equal(1);",
+                  "        pm.expect(row.email).to.equal(\"alex@example.com\");",
+                  "        vars.set(\"labLinkedAt\", row.linkedAt);",
+                  "        vars.set(\"labFirstEventId\", row.lastEventId);",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "24. Enable Secondary CRM",
+          "request": {
+            "method": "PUT",
+            "url": "{{labBaseUrl}}/api/v1/tenants/{{labTenantId}}/sources/{{labLinkSourceId}}/sync/customer-changes/schedule",
+            "description": "Resume at cursor-002 automatically and project the update.",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json, application/problem+json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": true,\n  \"intervalSeconds\": 60\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    pm.test(\"Enable Secondary CRM\", () => {",
+                  "        pm.expect(body.tenantId).to.equal(vars.get(\"labTenantId\"));",
+                  "        pm.expect(body.sourceId).to.equal(vars.get(\"labLinkSourceId\"));",
+                  "        pm.expect(body.streamName).to.equal(\"customer-changes\");",
+                  "        pm.expect(body.enabled).to.equal(true);",
+                  "        pm.expect(body.intervalSeconds).to.equal(60);",
+                  "        pm.expect(body).not.to.have.property(\"leaseToken\");",
+                  "        pm.expect(Date.parse(body.nextRunAt)).to.be.a(\"number\").and.satisfy(Number.isFinite);",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "25. Check version 2 and stable identity",
+          "request": {
+            "method": "GET",
+            "url": "{{labBaseUrl}}/api/v1/tenants/{{labTenantId}}/canonical-customers/{{labCanonicalId}}/context",
+            "description": "Repeat until the worker applies version 2. The source customer and canonical association must be stable.",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json, application/problem+json"
+              }
+            ]
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    pm.test(\"Check version 2 and stable identity\", () => {",
+                  "        pm.expect(body.canonicalCustomerId).to.equal(vars.get(\"labCanonicalId\"));",
+                  "        pm.expect(body.tenantId).to.equal(vars.get(\"labTenantId\"));",
+                  "        const row = body.identities.find(i => i.sourceId === vars.get(\"labLinkSourceId\") && i.externalCustomerId === \"CUS-101\");",
+                  "        pm.expect(row).to.be.an(\"object\");",
+                  "        pm.expect(row.sourceCustomerId).to.equal(vars.get(\"labCustomerId\"));",
+                  "        pm.expect(row.sourceVersion).to.equal(2);",
+                  "        pm.expect(row.email).to.equal(\"alex.new@example.com\");",
+                  "        pm.expect(row.linkedAt).to.equal(vars.get(\"labLinkedAt\"));",
+                  "        pm.expect(row.lastEventId).not.to.equal(vars.get(\"labFirstEventId\"));",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "26. Pause Secondary CRM",
+          "request": {
+            "method": "PUT",
+            "url": "{{labBaseUrl}}/api/v1/tenants/{{labTenantId}}/sources/{{labLinkSourceId}}/sync/customer-changes/schedule",
+            "description": "Keep this job paused during the failure exercises.",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json, application/problem+json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": false,\n  \"intervalSeconds\": 60\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    pm.test(\"Pause Secondary CRM\", () => {",
+                  "        pm.expect(body.tenantId).to.equal(vars.get(\"labTenantId\"));",
+                  "        pm.expect(body.sourceId).to.equal(vars.get(\"labLinkSourceId\"));",
+                  "        pm.expect(body.streamName).to.equal(\"customer-changes\");",
+                  "        pm.expect(body.enabled).to.equal(false);",
+                  "        pm.expect(body.intervalSeconds).to.equal(60);",
+                  "        pm.expect(body).not.to.have.property(\"leaseToken\");",
+                  "        pm.expect(Date.parse(body.nextRunAt)).to.be.a(\"number\").and.satisfy(Number.isFinite);",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "27. Pause Primary CRM for failure testing",
+          "request": {
+            "method": "PUT",
+            "url": "{{labBaseUrl}}/api/v1/tenants/{{labTenantId}}/sources/{{labSourceId}}/sync/customer-changes/schedule",
+            "description": "Wait until SQL A shows a null lease. Record the checkpoint, revision and receipt count.",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json, application/problem+json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": false,\n  \"intervalSeconds\": 30\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    pm.test(\"Pause Primary CRM for failure testing\", () => {",
+                  "        pm.expect(body.tenantId).to.equal(vars.get(\"labTenantId\"));",
+                  "        pm.expect(body.sourceId).to.equal(vars.get(\"labSourceId\"));",
+                  "        pm.expect(body.streamName).to.equal(\"customer-changes\");",
+                  "        pm.expect(body.enabled).to.equal(false);",
+                  "        pm.expect(body.intervalSeconds).to.equal(30);",
+                  "        pm.expect(body).not.to.have.property(\"leaseToken\");",
+                  "        pm.expect(Date.parse(body.nextRunAt)).to.be.a(\"number\").and.satisfy(Number.isFinite);",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "E | Provider unavailable",
+      "description": "Switch the CRM to 503 before 28. Repeat 29 until it passes. Restart the application with the normal mock before 30.",
+      "item": [
+        {
+          "name": "28. Enable with mock mode 503",
+          "request": {
+            "method": "PUT",
+            "url": "{{labBaseUrl}}/api/v1/tenants/{{labTenantId}}/sources/{{labSourceId}}/sync/customer-changes/schedule",
+            "description": "Switch the mock to 503 first. Capture the previous success time.",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json, application/problem+json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": true,\n  \"intervalSeconds\": 30\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    pm.test(\"Enable with mock mode 503\", () => {",
+                  "        pm.expect(body.tenantId).to.equal(vars.get(\"labTenantId\"));",
+                  "        pm.expect(body.sourceId).to.equal(vars.get(\"labSourceId\"));",
+                  "        pm.expect(body.streamName).to.equal(\"customer-changes\");",
+                  "        pm.expect(body.enabled).to.equal(true);",
+                  "        pm.expect(body.intervalSeconds).to.equal(30);",
+                  "        pm.expect(body).not.to.have.property(\"leaseToken\");",
+                  "        pm.expect(Date.parse(body.nextRunAt)).to.be.a(\"number\").and.satisfy(Number.isFinite);",
+                  "        vars.set(\"labSuccessAt\", body.lastSuccessAt);",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "29. Observe durable backoff",
+          "request": {
+            "method": "GET",
+            "url": "{{labBaseUrl}}/api/v1/tenants/{{labTenantId}}/sources/{{labSourceId}}/sync/customer-changes/schedule",
+            "description": "Check SQL A for an unchanged checkpoint and increasing delay. Keep the last observed retry deadline for request 30.",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json, application/problem+json"
+              }
+            ]
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    pm.test(\"Observe durable backoff\", () => {",
+                  "        pm.expect(body.tenantId).to.equal(vars.get(\"labTenantId\"));",
+                  "        pm.expect(body.sourceId).to.equal(vars.get(\"labSourceId\"));",
+                  "        pm.expect(body.streamName).to.equal(\"customer-changes\");",
+                  "        pm.expect(body.enabled).to.equal(true);",
+                  "        pm.expect(body.intervalSeconds).to.equal(30);",
+                  "        pm.expect(body).not.to.have.property(\"leaseToken\");",
+                  "        pm.expect(Date.parse(body.nextRunAt)).to.be.a(\"number\").and.satisfy(Number.isFinite);",
+                  "        pm.expect(body.lastErrorCode, \"Wait for the scheduled attempt, then resend GET\").to.equal(\"CRM_UNAVAILABLE\");",
+                  "        pm.expect(body.consecutiveFailures).to.be.at.least(1);",
+                  "        pm.expect(body.lastSuccessAt).to.equal(vars.get(\"labSuccessAt\"));",
+                  "        vars.set(\"labFailureCount\", String(body.consecutiveFailures));",
+                  "        vars.set(\"labRetryAt\", body.nextRunAt);",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "F | Recover on restart",
+      "description": "Stop the application. Restore the normal CRM. Start the same app and database with both pollers. Send GET without a new PUT.",
+      "item": [
+        {
+          "name": "30. Verify resumed success",
+          "request": {
+            "method": "GET",
+            "url": "{{labBaseUrl}}/api/v1/tenants/{{labTenantId}}/sources/{{labSourceId}}/sync/customer-changes/schedule",
+            "description": "Wait until the stored retry time. Check the same source, a later success and a cleared failure count.",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json, application/problem+json"
+              }
+            ]
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    pm.test(\"Verify resumed success\", () => {",
+                  "        pm.expect(body.tenantId).to.equal(vars.get(\"labTenantId\"));",
+                  "        pm.expect(body.sourceId).to.equal(vars.get(\"labSourceId\"));",
+                  "        pm.expect(body.streamName).to.equal(\"customer-changes\");",
+                  "        pm.expect(body.enabled).to.equal(true);",
+                  "        pm.expect(body.intervalSeconds).to.equal(30);",
+                  "        pm.expect(body).not.to.have.property(\"leaseToken\");",
+                  "        pm.expect(Date.parse(body.nextRunAt)).to.be.a(\"number\").and.satisfy(Number.isFinite);",
+                  "        pm.expect(body.lastSuccessAt, \"Wait for the scheduler and send this GET again\").to.be.a(\"string\");",
+                  "        pm.expect(body.consecutiveFailures).to.equal(0);",
+                  "        pm.expect(body.lastErrorCode).to.equal(null);",
+                  "        pm.expect(Date.parse(body.nextRunAt) - Date.parse(body.lastSuccessAt), \"Wait for the last page\").to.equal(30000);",
+                  "        pm.expect(Number(vars.get(\"labFailureCount\"))).to.be.at.least(1);",
+                  "        pm.expect(Date.parse(body.lastSuccessAt)).to.be.at.least(Date.parse(vars.get(\"labRetryAt\")));",
+                  "        pm.expect(Date.parse(body.lastSuccessAt)).to.be.above(Date.parse(vars.get(\"labSuccessAt\")));",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "31. Pause before the timeout exercise",
+          "request": {
+            "method": "PUT",
+            "url": "{{labBaseUrl}}/api/v1/tenants/{{labTenantId}}/sources/{{labSourceId}}/sync/customer-changes/schedule",
+            "description": "Record the checkpoint again in SQL A before changing modes.",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json, application/problem+json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": false,\n  \"intervalSeconds\": 30\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    pm.test(\"Pause before the timeout exercise\", () => {",
+                  "        pm.expect(body.tenantId).to.equal(vars.get(\"labTenantId\"));",
+                  "        pm.expect(body.sourceId).to.equal(vars.get(\"labSourceId\"));",
+                  "        pm.expect(body.streamName).to.equal(\"customer-changes\");",
+                  "        pm.expect(body.enabled).to.equal(false);",
+                  "        pm.expect(body.intervalSeconds).to.equal(30);",
+                  "        pm.expect(body).not.to.have.property(\"leaseToken\");",
+                  "        pm.expect(Date.parse(body.nextRunAt)).to.be.a(\"number\").and.satisfy(Number.isFinite);",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "G | Request timeout",
+      "description": "Change the mock to slow before 32. Let the five-second request timeout elapse before checking 33.",
+      "item": [
+        {
+          "name": "32. Enable with mock mode slow",
+          "request": {
+            "method": "PUT",
+            "url": "{{labBaseUrl}}/api/v1/tenants/{{labTenantId}}/sources/{{labSourceId}}/sync/customer-changes/schedule",
+            "description": "Switch the mock to slow first. Capture the previous success time.",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json, application/problem+json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": true,\n  \"intervalSeconds\": 30\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    pm.test(\"Enable with mock mode slow\", () => {",
+                  "        pm.expect(body.tenantId).to.equal(vars.get(\"labTenantId\"));",
+                  "        pm.expect(body.sourceId).to.equal(vars.get(\"labSourceId\"));",
+                  "        pm.expect(body.streamName).to.equal(\"customer-changes\");",
+                  "        pm.expect(body.enabled).to.equal(true);",
+                  "        pm.expect(body.intervalSeconds).to.equal(30);",
+                  "        pm.expect(body).not.to.have.property(\"leaseToken\");",
+                  "        pm.expect(Date.parse(body.nextRunAt)).to.be.a(\"number\").and.satisfy(Number.isFinite);",
+                  "        vars.set(\"labSuccessAt\", body.lastSuccessAt);",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "33. Observe the timeout",
+          "request": {
+            "method": "GET",
+            "url": "{{labBaseUrl}}/api/v1/tenants/{{labTenantId}}/sources/{{labSourceId}}/sync/customer-changes/schedule",
+            "description": "Repeat until the scheduler has recorded CRM_TIMEOUT. Compare SQL A with the snapshot after 31.",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json, application/problem+json"
+              }
+            ]
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    pm.test(\"Observe the timeout\", () => {",
+                  "        pm.expect(body.tenantId).to.equal(vars.get(\"labTenantId\"));",
+                  "        pm.expect(body.sourceId).to.equal(vars.get(\"labSourceId\"));",
+                  "        pm.expect(body.streamName).to.equal(\"customer-changes\");",
+                  "        pm.expect(body.enabled).to.equal(true);",
+                  "        pm.expect(body.intervalSeconds).to.equal(30);",
+                  "        pm.expect(body).not.to.have.property(\"leaseToken\");",
+                  "        pm.expect(Date.parse(body.nextRunAt)).to.be.a(\"number\").and.satisfy(Number.isFinite);",
+                  "        pm.expect(body.lastErrorCode, \"Wait for the scheduled attempt, then resend GET\").to.equal(\"CRM_TIMEOUT\");",
+                  "        pm.expect(body.consecutiveFailures).to.be.at.least(1);",
+                  "        pm.expect(body.lastSuccessAt).to.equal(vars.get(\"labSuccessAt\"));",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "34. Pause before the rate limit exercise",
+          "request": {
+            "method": "PUT",
+            "url": "{{labBaseUrl}}/api/v1/tenants/{{labTenantId}}/sources/{{labSourceId}}/sync/customer-changes/schedule",
+            "description": "Wait for the lease to clear before switching mocks.",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json, application/problem+json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": false,\n  \"intervalSeconds\": 30\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    pm.test(\"Pause before the rate limit exercise\", () => {",
+                  "        pm.expect(body.tenantId).to.equal(vars.get(\"labTenantId\"));",
+                  "        pm.expect(body.sourceId).to.equal(vars.get(\"labSourceId\"));",
+                  "        pm.expect(body.streamName).to.equal(\"customer-changes\");",
+                  "        pm.expect(body.enabled).to.equal(false);",
+                  "        pm.expect(body.intervalSeconds).to.equal(30);",
+                  "        pm.expect(body).not.to.have.property(\"leaseToken\");",
+                  "        pm.expect(Date.parse(body.nextRunAt)).to.be.a(\"number\").and.satisfy(Number.isFinite);",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "H | Rate limit and finish",
+      "description": "Change the mock to 429 before 35. The fixture omits Retry-After. SQL A should show a 60 second retry delay before 37.",
+      "item": [
+        {
+          "name": "35. Enable with mock mode 429",
+          "request": {
+            "method": "PUT",
+            "url": "{{labBaseUrl}}/api/v1/tenants/{{labTenantId}}/sources/{{labSourceId}}/sync/customer-changes/schedule",
+            "description": "Switch the mock to 429 first. Capture the previous success time.",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json, application/problem+json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": true,\n  \"intervalSeconds\": 30\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    pm.test(\"Enable with mock mode 429\", () => {",
+                  "        pm.expect(body.tenantId).to.equal(vars.get(\"labTenantId\"));",
+                  "        pm.expect(body.sourceId).to.equal(vars.get(\"labSourceId\"));",
+                  "        pm.expect(body.streamName).to.equal(\"customer-changes\");",
+                  "        pm.expect(body.enabled).to.equal(true);",
+                  "        pm.expect(body.intervalSeconds).to.equal(30);",
+                  "        pm.expect(body).not.to.have.property(\"leaseToken\");",
+                  "        pm.expect(Date.parse(body.nextRunAt)).to.be.a(\"number\").and.satisfy(Number.isFinite);",
+                  "        vars.set(\"labSuccessAt\", body.lastSuccessAt);",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "36. Observe the rate limit",
+          "request": {
+            "method": "GET",
+            "url": "{{labBaseUrl}}/api/v1/tenants/{{labTenantId}}/sources/{{labSourceId}}/sync/customer-changes/schedule",
+            "description": "Check SQL A immediately for a delay of 60 seconds and an unchanged checkpoint.",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json, application/problem+json"
+              }
+            ]
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    pm.test(\"Observe the rate limit\", () => {",
+                  "        pm.expect(body.tenantId).to.equal(vars.get(\"labTenantId\"));",
+                  "        pm.expect(body.sourceId).to.equal(vars.get(\"labSourceId\"));",
+                  "        pm.expect(body.streamName).to.equal(\"customer-changes\");",
+                  "        pm.expect(body.enabled).to.equal(true);",
+                  "        pm.expect(body.intervalSeconds).to.equal(30);",
+                  "        pm.expect(body).not.to.have.property(\"leaseToken\");",
+                  "        pm.expect(Date.parse(body.nextRunAt)).to.be.a(\"number\").and.satisfy(Number.isFinite);",
+                  "        pm.expect(body.lastErrorCode, \"Wait for the scheduled attempt, then resend GET\").to.equal(\"CRM_RATE_LIMITED\");",
+                  "        pm.expect(body.consecutiveFailures).to.be.at.least(1);",
+                  "        pm.expect(body.lastSuccessAt).to.equal(vars.get(\"labSuccessAt\"));",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "37. Disable Primary CRM",
+          "request": {
+            "method": "PUT",
+            "url": "{{labBaseUrl}}/api/v1/tenants/{{labTenantId}}/sources/{{labSourceId}}/sync/customer-changes/schedule",
+            "description": "Check SQL A after any active lease finishes. Restore the normal mock when done.",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json, application/problem+json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": false,\n  \"intervalSeconds\": 30\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    pm.test(\"Disable Primary CRM\", () => {",
+                  "        pm.expect(body.tenantId).to.equal(vars.get(\"labTenantId\"));",
+                  "        pm.expect(body.sourceId).to.equal(vars.get(\"labSourceId\"));",
+                  "        pm.expect(body.streamName).to.equal(\"customer-changes\");",
+                  "        pm.expect(body.enabled).to.equal(false);",
+                  "        pm.expect(body.intervalSeconds).to.equal(30);",
+                  "        pm.expect(body).not.to.have.property(\"leaseToken\");",
+                  "        pm.expect(Date.parse(body.nextRunAt)).to.be.a(\"number\").and.satisfy(Number.isFinite);",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "38. Verify the paused schedule",
+          "request": {
+            "method": "GET",
+            "url": "{{labBaseUrl}}/api/v1/tenants/{{labTenantId}}/sources/{{labSourceId}}/sync/customer-changes/schedule",
+            "description": "There should be one disabled job per REST source with no future claims.",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json, application/problem+json"
+              }
+            ]
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "if (pm.response.code === 200) {",
+                  "    const body = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    pm.test(\"Verify the paused schedule\", () => {",
+                  "        pm.expect(body.tenantId).to.equal(vars.get(\"labTenantId\"));",
+                  "        pm.expect(body.sourceId).to.equal(vars.get(\"labSourceId\"));",
+                  "        pm.expect(body.streamName).to.equal(\"customer-changes\");",
+                  "        pm.expect(body.enabled).to.equal(false);",
+                  "        pm.expect(body.intervalSeconds).to.equal(30);",
+                  "        pm.expect(body).not.to.have.property(\"leaseToken\");",
+                  "        pm.expect(Date.parse(body.nextRunAt)).to.be.a(\"number\").and.satisfy(Number.isFinite);",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

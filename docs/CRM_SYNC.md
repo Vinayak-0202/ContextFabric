@@ -1,6 +1,6 @@
-# Manual CRM synchronization
+# CRM synchronization
 
-A manual sync fetches one page from a standalone synthetic CRM. Each registered REST source uses the same configured mock feed. Each tenant, source and stream has its own checkpoint. Use a fresh REST source for the lab.
+A manual sync fetches one page from a standalone synthetic CRM. Each registered REST source uses the same configured mock feed. Each tenant, source and stream has its own checkpoint. Use a fresh REST source for the lab. To run on a timer, follow [automatic synchronization](#automatic-synchronization).
 
 ## Start the two processes
 
@@ -80,3 +80,52 @@ Stop the mock and relaunch it with another mode in place of `normal`. Send just 
 | Change ID conflict or stale checkpoint | 409 with details |
 
 The connector makes one fetch per manual invocation. Restore the mock to normal mode before trying again. To run the connector integration tests, use `.\mvnw.cmd "-Dtest=ConnectorSyncTests" test`.
+
+## Automatic synchronization
+
+Flyway V8 stores the next due time and lease in `connector_sync_jobs`. The existing `connector_checkpoints` row records how far the stream has progressed. The manual POST remains available for every registered REST source, even without a schedule.
+
+Use the mock server from the startup steps above. Start the application with these settings in the second PowerShell terminal. The connector poller defaults to disabled. The event worker controls projection separately.
+
+```powershell
+$env:CONTEXTFABRIC_CONNECTOR_SCHEDULING_ENABLED = 'true'
+$env:CONTEXTFABRIC_PROCESSING_ENABLED = 'true'
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\start-local.ps1
+```
+
+1. Use the CRM collection to register a fresh tenant and REST source. For this exercise, stop before the first manual sync.
+2. In that collection, send the PUT below with a raw JSON body. The response includes the persisted schedule. New and re-enabled jobs are eligible on the next tick.
+3. Send GET on the same URL. With two items per page, the first page advances to `cursor-002`. The next tick after the one-second continuation delay fetches the update at `cursor-003`. Later empty polls keep that cursor and advance the revision.
+4. Repeat PUT with `enabled` set to false to pause. A current owner may finish. Repeating the same settings preserves the due time. An interval change applies after the next successful page, preserving any pending retry.
+
+```http
+PUT {{baseUrl}}/api/v1/tenants/{{tenantId}}/sources/{{sourceId}}/sync/customer-changes/schedule
+Content-Type: application/json
+
+{"enabled":true,"intervalSeconds":30}
+```
+
+```http
+GET {{baseUrl}}/api/v1/tenants/{{tenantId}}/sources/{{sourceId}}/sync/customer-changes/schedule
+```
+
+Both operations return 200 with the schedule. GET returns 404 before configuration. Unknown or cross-tenant sources return 404. WEBHOOK sources and invalid intervals return 400. Use an integer between 5 and 3600 seconds. Each REST source has its own schedule and checkpoint. The lab uses the same configured mock CRM endpoint for all of them.
+
+### Observe recovery
+
+Restart only the mock with `java src/test/java/com/contextfabric/connector/MockCrmServer.java 9090 503`. After the next due tick, check the schedule and checkpoint in PostgreSQL. Replace the placeholders with the tenant and source IDs.
+
+```sql
+SELECT j.enabled, j.next_run_at, j.lease_until, j.consecutive_failures,
+       j.last_error_code, j.last_success_at, c.cursor_value, c.revision
+FROM connector_sync_jobs j
+LEFT JOIN connector_checkpoints c USING (tenant_id, source_id, stream_name)
+WHERE j.tenant_id = '<tenantId>' AND j.source_id = '<sourceId>'
+  AND j.stream_name = 'customer-changes';
+```
+
+Transient failures delay the next attempt by 5, 10, 20, 40 and then 60 seconds. A 429 uses Retry-After in seconds or an HTTP date, with a 60-second fallback. Restore the mock to `normal` and restart the app with scheduling enabled. The next successful page clears the failure count and error. A stale revision retries after one second without counting a provider failure. An event ID conflict pauses that source. Investigate the conflicting payload before re-enabling it.
+
+### Coordination across instances
+
+Each instance polls every 1000 ms by default, configurable via `contextfabric.connector.scheduling.poll-delay-ms`. Each tick claims at most one due job in PostgreSQL. The claim commits before HTTP. After 30 seconds another worker may reclaim abandoned work. The completion transaction locks the row, checks the lease, writes the page and checks ownership again while setting the next run. A failed final check rolls back both receipts and checkpoint. The lease protects writes even if two HTTP calls overlap after expiration.

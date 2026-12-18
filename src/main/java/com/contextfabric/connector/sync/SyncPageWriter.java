@@ -1,7 +1,5 @@
 package com.contextfabric.connector.sync;
 
-import java.util.List;
-
 import com.contextfabric.connector.checkpoint.CheckpointRepository;
 import com.contextfabric.connector.checkpoint.ConnectorCheckpoint;
 import com.contextfabric.ingestion.IngestEventRequest;
@@ -22,21 +20,22 @@ public class SyncPageWriter {
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    public SyncResult persistPage(ConnectorCheckpoint checkpoint, List<IngestEventRequest> events,
-                                  String nextCursor, boolean hasMore) {
+    public SyncResult persistPage(SyncPage page) {
+        ConnectorCheckpoint checkpoint = page.checkpoint();
         int inserted = 0;
-        for (IngestEventRequest event : events) {
+        for (IngestEventRequest event : page.events()) {
             if (ingestion.ingest(checkpoint.tenantId(), checkpoint.sourceId(), event).created()) {
                 inserted++;
             }
         }
 
         // Losing the revision race must roll back every new receipt on this page.
-        if (!checkpoints.advanceCheckpoint(checkpoint, nextCursor)) {
+        if (!checkpoints.advanceCheckpoint(checkpoint, page.nextCursor())) {
             throw new StaleCheckpointException();
         }
 
-        return new SyncResult(checkpoint.streamName(), events.size(), inserted, events.size() - inserted,
-                hasMore, checkpoint.revision() + 1);
+        int fetched = page.events().size();
+        return new SyncResult(checkpoint.streamName(), fetched, inserted, fetched - inserted,
+                page.hasMore(), checkpoint.revision() + 1);
     }
 }

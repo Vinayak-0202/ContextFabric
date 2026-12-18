@@ -5,15 +5,26 @@ import java.net.InetSocketAddress;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Stream;
 
 import com.contextfabric.PostgresTestConfiguration;
 import com.contextfabric.connector.checkpoint.CheckpointRepository;
 import com.contextfabric.connector.checkpoint.ConnectorCheckpoint;
+import com.contextfabric.connector.scheduling.ConnectorRetryPolicy;
+import com.contextfabric.connector.scheduling.ConnectorSyncClaim;
+import com.contextfabric.connector.scheduling.ConnectorSyncJob;
+import com.contextfabric.connector.scheduling.ConnectorSyncJobRepository;
+import com.contextfabric.connector.scheduling.ConnectorSyncJobRunner;
+import com.contextfabric.connector.scheduling.ConnectorSyncScheduler;
+import com.contextfabric.connector.scheduling.ScheduledSyncPageWriter;
+import com.contextfabric.connector.scheduling.StaleSyncLeaseException;
 import com.contextfabric.context.ContextQueryService;
 import com.contextfabric.identity.CreateCanonicalCustomerRequest;
 import com.contextfabric.identity.IdentityService;
@@ -28,6 +39,7 @@ import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -35,15 +47,20 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -99,7 +116,7 @@ class ConnectorSyncTests {
 
     @AfterEach
     void cleanUp() {
-        for (String table : List.of("connector_checkpoints", "customer_identity_mappings", "canonical_customers",
+        for (String table : List.of("connector_sync_jobs", "connector_checkpoints", "customer_identity_mappings", "canonical_customers",
                 "customers", "raw_events", "sources")) {
             jdbc.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").param("tenant", tenant).update();
         }
@@ -280,6 +297,327 @@ class ConnectorSyncTests {
         }
         assertThat(checkpoint().revision()).isOne();
         assertThat(eventIds()).containsExactly(checkpoint().cursorValue());
+    }
+
+    @Nested
+    class Scheduling {
+
+        private static final String SCHEDULE = URL + "/schedule";
+
+        @Autowired private ConnectorSyncJobRepository jobs;
+        @Autowired private ConnectorSyncJobRunner runner;
+        @Autowired private ScheduledSyncPageWriter writer;
+        @Autowired private ConnectorSyncService syncService;
+        @Autowired private ApplicationContext application;
+        @Autowired private TransactionTemplate transactions;
+
+        @Test
+        void managesOneScheduleWithoutExposingOrResettingItsLease() throws Exception {
+            assertThat(application.getBeansOfType(ConnectorSyncScheduler.class)).isEmpty();
+            mvc.perform(get(SCHEDULE, tenant, source)).andExpect(status().isNotFound());
+            String config = "{\"enabled\":true,\"intervalSeconds\":30}";
+            putSchedule(tenant, source, config).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.sourceId").value(source.toString()))
+                    .andExpect(jsonPath("$.streamName").value(STREAM))
+                    .andExpect(jsonPath("$.enabled").value(true))
+                    .andExpect(jsonPath("$.intervalSeconds").value(30))
+                    .andExpect(jsonPath("$.consecutiveFailures").value(0))
+                    .andExpect(jsonPath("$.leaseToken").doesNotHaveJsonPath());
+            var before = job();
+            var claim = jobs.claimNext().orElseThrow();
+            putSchedule(tenant, source, config).andExpect(status().isOk());
+            assertThat(job()).isEqualTo(before);
+            mvc.perform(get(SCHEDULE, tenant, source)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.tenantId").value(tenant))
+                    .andExpect(jsonPath("$.leaseToken").doesNotHaveJsonPath())
+                    .andExpect(jsonPath("$.nextRunAt").isString());
+            putSchedule(tenant, source, "{\"enabled\":false,\"intervalSeconds\":3600}")
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.enabled").value(false));
+            writer.complete(claim, syncService.fetchPage(tenant, source));
+            assertThat(job().enabled()).isFalse();
+            assertThat(job().intervalSeconds()).isEqualTo(3600);
+            assertThat(delaySeconds()).isEqualTo(3600);
+            makeDue();
+            assertThat(jobs.claimNext()).isEmpty();
+            assertThat(jdbc.sql("SELECT count(*) FROM connector_sync_jobs WHERE tenant_id = ?")
+                    .param(tenant).query(Long.class).single()).isOne();
+        }
+
+        @Test
+        void enforcesOwnershipRestTypeAndIntegerInterval() throws Exception {
+            String config = "{\"enabled\":true,\"intervalSeconds\":5}";
+            UUID webhook = sources.register(tenant, new RegisterSourceRequest("Push", SourceType.WEBHOOK)).id();
+            putSchedule(tenant, UUID.randomUUID(), config).andExpect(status().isNotFound());
+            putSchedule("another", source, config).andExpect(status().isNotFound());
+            putSchedule(tenant, webhook, config).andExpect(status().isBadRequest());
+            mvc.perform(get(SCHEDULE, tenant, webhook)).andExpect(status().isBadRequest());
+            for (String bad : List.of("4", "3601", "null", "5.5", "\"5\"", "4294967301")) {
+                putSchedule(tenant, source, config.replace(":5", ":" + bad)).andExpect(status().isBadRequest());
+            }
+            putSchedule(tenant, source, "{}").andExpect(status().isBadRequest());
+            putSchedule(tenant, source, config.replace("true", "\"true\"")).andExpect(status().isBadRequest());
+            putSchedule(tenant, source, config).andExpect(status().isOk());
+            mvc.perform(get(SCHEDULE, "another", source)).andExpect(status().isNotFound());
+        }
+
+        @Test
+        void runsOnePagePerTickAndPreservesTheLinkedIdentityThroughAnEmptyPoll() {
+            schedule();
+            handler = exchange -> {
+                String query = exchange.getRequestURI().getRawQuery();
+                String response = switch (query) {
+                    case "limit=3" -> page("a", true, change("E1", "C1", 1));
+                    case "cursor=a&limit=3" -> page("b", false, change("E2", "C1", 2));
+                    default -> page("b", false);
+                };
+                MockCrmServer.respond(exchange, 200, response);
+            };
+            runner.runOnce();
+            assertThat(delaySeconds()).isOne();
+            assertThat(eventIds()).containsExactly("E1");
+            assertThat(checkpoint().cursorValue()).isEqualTo("a");
+            worker.runOnce();
+            UUID customer = jdbc.sql("SELECT id FROM customers WHERE tenant_id = ?")
+                    .param(tenant).query(UUID.class).single();
+            UUID canonical = identities.create(tenant, new CreateCanonicalCustomerRequest(customer, "AUTO"))
+                    .customer().id();
+            var original = context.getContext(tenant, canonical).identities().getFirst();
+
+            makeDue();
+            runner.runOnce();
+            worker.runOnce();
+            assertThat(checkpoint().cursorValue()).isEqualTo("b");
+            assertThat(delaySeconds()).isEqualTo(30);
+            var updated = context.getContext(tenant, canonical).identities().getFirst();
+            assertThat(updated.sourceCustomerId()).isEqualTo(customer);
+            assertThat(updated.linkedAt()).isEqualTo(original.linkedAt());
+            assertThat(updated.sourceVersion()).isEqualTo(2);
+
+            makeDue();
+            runner.runOnce();
+            runner.runOnce();
+            assertThat(checkpoint().revision()).isEqualTo(3);
+            assertThat(eventIds()).containsExactly("E1", "E2");
+            assertThat(delaySeconds()).isEqualTo(30);
+            assertThat(job().lastSuccessAt()).isNotNull();
+        }
+
+        @Test
+        void persistsCappedBackoffAndResetsItAfterRecovery() {
+            schedule();
+            runner.runOnce();
+            var before = checkpoint();
+            var success = job().lastSuccessAt();
+            handler = exchange -> MockCrmServer.handle(exchange, "503");
+            int failures = 0;
+            for (int delay : List.of(5, 10, 20, 40, 60, 60)) {
+                makeDue();
+                runner.runOnce();
+                assertThat(delaySeconds()).isEqualTo(delay);
+                assertThat(job().consecutiveFailures()).isEqualTo(++failures);
+                assertThat(job().lastErrorCode()).isEqualTo("CRM_UNAVAILABLE");
+                assertThat(job().lastSuccessAt()).isEqualTo(success);
+                assertThat(checkpoint()).isEqualTo(before);
+                var backoff = job();
+                schedule();
+                assertThat(job()).isEqualTo(backoff);
+            }
+            handler = exchange -> MockCrmServer.handle(exchange, "normal");
+            makeDue();
+            runner.runOnce();
+            assertThat(job().consecutiveFailures()).isZero();
+            assertThat(job().lastErrorCode()).isNull();
+            assertThat(checkpoint().revision()).isEqualTo(before.revision() + 1);
+        }
+
+        @Test
+        void honorsRateLimitAndTimeoutWithoutSavingAPage() {
+            schedule();
+            handler = exchange -> MockCrmServer.handle(exchange, "slow");
+            runner.runOnce();
+            assertThat(job().lastErrorCode()).isEqualTo("CRM_TIMEOUT");
+            assertThat(delaySeconds()).isEqualTo(5);
+            for (String hint : List.of("missing", "bad", "123")) {
+                makeDue();
+                handler = exchange -> {
+                    if (!hint.equals("missing")) {
+                        exchange.getResponseHeaders().add("Retry-After", hint);
+                    }
+                    MockCrmServer.handle(exchange, "429");
+                };
+                runner.runOnce();
+                assertThat(job().lastErrorCode()).isEqualTo("CRM_RATE_LIMITED");
+                assertThat(delaySeconds()).isEqualTo(hint.equals("123") ? 123 : 60);
+            }
+            assertInitialCheckpoint();
+        }
+
+        @Test
+        void conflictRollsBackReceiptsAndPausesOnlyTheAffectedSource() throws Exception {
+            handler = exchange -> MockCrmServer.respond(exchange, 200, page("a", true, change("E2", "C2", 1)));
+            sync().andExpect(status().isOk());
+            var before = checkpoint();
+            schedule();
+            handler = exchange -> MockCrmServer.respond(exchange, 200, page("b", false,
+                    change("E1", "C1", 1), change("E2", "C2", 2)));
+            runner.runOnce();
+            assertThat(job().enabled()).isFalse();
+            assertThat(job().lastErrorCode()).isEqualTo("EVENT_CONFLICT");
+            assertThat(checkpoint()).isEqualTo(before);
+            assertThat(eventIds()).containsExactly("E2");
+            UUID other = sources.register(tenant, new RegisterSourceRequest("Other", SourceType.REST)).id();
+            jobs.configure(tenant, other, STREAM, true, 60);
+            runner.runOnce();
+            assertThat(jobs.find(tenant, other, STREAM).orElseThrow().lastSuccessAt()).isNotNull();
+        }
+
+        @Test
+        void concurrentClaimsProduceOneOwnerAndReclaimFencesLateSuccessAndFailure() throws Exception {
+            schedule();
+            var start = new CountDownLatch(1);
+            try (var pool = Executors.newFixedThreadPool(2)) {
+                Callable<Optional<ConnectorSyncClaim>> race = () -> {
+                    start.await();
+                    return jobs.claimNext();
+                };
+                var first = pool.submit(race);
+                var second = pool.submit(race);
+                start.countDown();
+                var claims = Stream.of(first.get(5, TimeUnit.SECONDS), second.get(5, TimeUnit.SECONDS))
+                        .flatMap(Optional::stream).toList();
+                assertThat(claims).hasSize(1);
+                var old = claims.getFirst();
+                var page = syncService.fetchPage(tenant, source);
+                jdbc.sql("UPDATE connector_sync_jobs SET lease_until = now() - interval '1 second' WHERE source_id = ?")
+                        .param(source).update();
+                assertThatThrownBy(() -> writer.complete(old, page)).isInstanceOf(StaleSyncLeaseException.class);
+                var current = jobs.claimNext().orElseThrow();
+                assertThat(current.leaseToken()).isNotEqualTo(old.leaseToken());
+                assertThatThrownBy(() -> writer.complete(old, page)).isInstanceOf(StaleSyncLeaseException.class);
+                assertThat(jobs.markFailed(old, new ConnectorRetryPolicy.Decision("TEST", 5, true, true))).isFalse();
+                assertInitialCheckpoint();
+                writer.complete(current, page);
+                assertThat(checkpoint().revision()).isOne();
+                assertThat(job().enabled()).isTrue();
+            }
+        }
+
+        @Test
+        void skipsLockedJobAndClaimsAnotherDueSource() {
+            schedule();
+            UUID other = sources.register(tenant, new RegisterSourceRequest("Other", SourceType.REST)).id();
+            jobs.configure(tenant, other, STREAM, true, 60);
+            makeDue();
+            try (var executor = Executors.newSingleThreadExecutor()) {
+                transactions.executeWithoutResult(tx -> {
+                    jdbc.sql("SELECT 1 FROM connector_sync_jobs WHERE source_id = ? FOR UPDATE")
+                            .param(source).query(Integer.class).single();
+                    try {
+                        var next = executor.submit(jobs::claimNext).get(5, TimeUnit.SECONDS);
+                        assertThat(next.orElseThrow().sourceId()).isEqualTo(other);
+                    } catch (Exception failure) {
+                        throw new AssertionError(failure);
+                    }
+                });
+            }
+            assertThat(jobs.claimNext().orElseThrow().sourceId()).isEqualTo(source);
+        }
+
+        @Test
+        void expirationAfterCheckpointWriteRollsBackTheEntireCompletionTransaction() {
+            schedule();
+            var claim = jobs.claimNext().orElseThrow();
+            var before = job();
+            var pending = syncService.fetchPage(tenant, source);
+            // Simulate the clock crossing the lease deadline between the two writes.
+            jdbc.sql("""
+                    CREATE FUNCTION expire_sync_lease() RETURNS trigger LANGUAGE plpgsql AS $$
+                    BEGIN
+                        UPDATE connector_sync_jobs SET lease_until = clock_timestamp() - INTERVAL '1 second'
+                        WHERE tenant_id = NEW.tenant_id AND source_id = NEW.source_id
+                          AND stream_name = NEW.stream_name AND lease_token IS NOT NULL;
+                        RETURN NEW;
+                    END $$
+                    """).update();
+            try {
+                jdbc.sql("""
+                        CREATE TRIGGER expire_sync_after_checkpoint AFTER UPDATE ON connector_checkpoints
+                        FOR EACH ROW EXECUTE FUNCTION expire_sync_lease()
+                        """).update();
+                assertThatThrownBy(() -> writer.complete(claim, pending)).isInstanceOf(StaleSyncLeaseException.class);
+                assertInitialCheckpoint();
+                assertThat(job()).isEqualTo(before);
+                assertThat(jdbc.sql("SELECT lease_token FROM connector_sync_jobs WHERE source_id = ?")
+                        .param(source).query(UUID.class).single()).isEqualTo(claim.leaseToken());
+            } finally {
+                jdbc.sql("DROP TRIGGER IF EXISTS expire_sync_after_checkpoint ON connector_checkpoints").update();
+                jdbc.sql("DROP FUNCTION expire_sync_lease()").update();
+            }
+        }
+
+        @Test
+        void manualSyncWinsDuringHttpAndScheduledWriterRetriesWithoutCountingAnOutage() throws Exception {
+            schedule();
+            CountDownLatch fetching = new CountDownLatch(1);
+            CountDownLatch release = new CountDownLatch(1);
+            AtomicInteger calls = new AtomicInteger();
+            handler = exchange -> {
+                int call = calls.incrementAndGet();
+                if (call == 1) {
+                    fetching.countDown();
+                    try {
+                        release.await(5, TimeUnit.SECONDS);
+                    } catch (InterruptedException failure) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+                String id = call == 1 ? "automatic" : "manual";
+                MockCrmServer.respond(exchange, 200, page(id, false, change(id, "C1", 1)));
+            };
+            try (var pool = Executors.newSingleThreadExecutor()) {
+                var scheduled = pool.submit(runner::runOnce);
+                try {
+                    assertThat(fetching.await(5, TimeUnit.SECONDS)).isTrue();
+                    // Another connection can lock the committed claim while the provider is waiting.
+                    assertThat(jdbc.sql("""
+                            SELECT lease_token FROM connector_sync_jobs WHERE source_id = ? FOR UPDATE NOWAIT
+                            """).param(source).query(UUID.class).single()).isNotNull();
+                    syncService.synchronize(tenant, source);
+                } finally {
+                    release.countDown();
+                }
+                scheduled.get(5, TimeUnit.SECONDS);
+            }
+            assertThat(checkpoint().cursorValue()).isEqualTo("manual");
+            assertThat(eventIds()).containsExactly("manual");
+            assertThat(job().lastErrorCode()).isEqualTo("STALE_CHECKPOINT");
+            assertThat(job().consecutiveFailures()).isZero();
+            assertThat(delaySeconds()).isOne();
+        }
+
+        private ResultActions putSchedule(String tenantId, UUID id, String config) throws Exception {
+            return mvc.perform(put(SCHEDULE, tenantId, id).contentType("application/json").content(config));
+        }
+
+        private void schedule() {
+            jobs.configure(tenant, source, STREAM, true, 30);
+        }
+
+        private ConnectorSyncJob job() {
+            return jobs.find(tenant, source, STREAM).orElseThrow();
+        }
+
+        private void makeDue() {
+            jdbc.sql("UPDATE connector_sync_jobs SET next_run_at = now() - interval '1 day' WHERE source_id = ?")
+                    .param(source).update();
+        }
+
+        private int delaySeconds() {
+            return jdbc.sql("""
+                    SELECT EXTRACT(EPOCH FROM (next_run_at - updated_at))::int FROM connector_sync_jobs
+                    WHERE source_id = ? AND lease_token IS NULL AND lease_until IS NULL
+                    """).param(source).query(Integer.class).single();
+        }
     }
 
     private ResultActions sync() throws Exception {

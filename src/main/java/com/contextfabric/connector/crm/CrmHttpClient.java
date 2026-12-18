@@ -62,7 +62,8 @@ public class CrmHttpClient {
                     throw CrmException.invalidPage();
                 }
             }
-            case 429 -> throw new CrmException(HttpStatus.TOO_MANY_REQUESTS, "CRM rate limit reached");
+            case 429 -> throw new CrmException(HttpStatus.TOO_MANY_REQUESTS, "CRM rate limit reached",
+                    response.headers().firstValue("Retry-After").orElse(null));
             case 503 -> throw new CrmException(HttpStatus.SERVICE_UNAVAILABLE, "CRM is unavailable");
             default -> throw new CrmException(HttpStatus.BAD_GATEWAY, "Unexpected CRM response status");
         }

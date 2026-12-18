@@ -7,9 +7,11 @@ import com.contextfabric.connector.checkpoint.ConnectorCheckpoint;
 import com.contextfabric.connector.crm.CrmChangePage;
 import com.contextfabric.connector.crm.CrmEventAdapter;
 import com.contextfabric.connector.crm.CrmHttpClient;
+import com.contextfabric.connector.sync.SyncPage;
 import com.contextfabric.connector.sync.SyncPageWriter;
 import com.contextfabric.connector.sync.SyncResult;
 import com.contextfabric.source.SourceService;
+import com.contextfabric.source.SourceStatus;
 import com.contextfabric.source.SourceType;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -18,7 +20,7 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class ConnectorSyncService {
 
-    private static final String STREAM = "customer-changes";
+    public static final String STREAM = "customer-changes";
 
     private final SourceService sources;
     private final CheckpointRepository checkpoints;
@@ -36,13 +38,21 @@ public class ConnectorSyncService {
     }
 
     public SyncResult synchronize(String tenantId, UUID sourceId) {
+        return writer.persistPage(fetchPage(tenantId, sourceId));
+    }
 
-        if (sources.get(tenantId, sourceId).type() != SourceType.REST) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Customer sync requires a REST source");
+    public void requireRestSource(String tenantId, UUID sourceId) {
+        var source = sources.get(tenantId, sourceId);
+        if (source.type() != SourceType.REST || source.status() != SourceStatus.REGISTERED) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Customer sync requires a registered REST source");
         }
+    }
+
+    public SyncPage fetchPage(String tenantId, UUID sourceId) {
+        requireRestSource(tenantId, sourceId);
         ConnectorCheckpoint checkpoint = checkpoints.getOrCreateCheckpoint(tenantId, sourceId, STREAM);
         CrmChangePage page = client.fetch(checkpoint.cursorValue());
         var events = page.items().stream().map(adapter::adapt).toList();
-        return writer.persistPage(checkpoint, events, page.nextCursor(), page.hasMore());
+        return new SyncPage(checkpoint, events, page.nextCursor(), page.hasMore());
     }
 }

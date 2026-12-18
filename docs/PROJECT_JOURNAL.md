@@ -1,8 +1,8 @@
 # ContextFabric — Project Journal
 
-**Last updated:** 2026-12-18
+**Last updated:** 2026-12-19
 
-**Current milestone** — M7b adds signed webhook delivery alongside M7a CRM polling.
+**Current milestone** — M7c adds durable scheduling for REST customer synchronization.
 
 This is the living project record. Keep it at `docs/PROJECT_JOURNAL.md` in the repository and update it in the same commit as each completed milestone. Keep mentorship instructions in `AGENTS.md`. Do not store credentials, tokens, real customer data, or personal information here.
 
@@ -394,3 +394,21 @@ Interview question — What happens when the process crashes after the database 
 - [x] Added the [Postman webhook walkthrough](WEBHOOK_POSTMAN.md) and [17-request collection](../requests/webhook.postman_collection.json). A Node harness ran the collection scripts with a simulated Local Vault against the application and an isolated PostgreSQL database. After three accepted events, unified context showed CONTACT-902 and one resolved SUP-501 at version 2.
 
 Interview question — A sender times out after the database commits and retries ten minutes later. Which fields must it preserve, which must it regenerate, and how does the receiver prevent a second projection?
+
+## 2026-12-18 — M7c durable connector scheduling
+
+- [x] Added Flyway V8 and tenant-scoped GET and PUT operations for REST customer schedules. The [scheduler lab](CRM_SYNC.md#automatic-synchronization) shows how to enable the poller, set the interval and inspect persisted progress.
+- [x] Claimed one due job per tick with a 30-second lease and `FOR UPDATE SKIP LOCKED`. The claim commits before HTTP. Manual and automatic syncs share the same checkpoint, fetch, adaptation and page writer.
+- [x] Tested competing claims, skipping a locked job, reclaiming expired work and rejecting stale results. A PostgreSQL trigger expired the lease after the checkpoint update. The final ownership check rolled back the receipts, revision and job changes together.
+- [x] Raced a manual sync against a scheduled fetch. The scheduled writer rolled back its distinct receipt and retried after one second without counting a provider failure. A conflicting event ID paused only the affected schedule.
+- [x] Verified durable backoff, timeouts, 429 handling, empty pages and identity continuity. In a separate live restart exercise, the first page committed at revision 1. After a 503, the restarted app resumed from the same cursor, cleared the failure count and projected customer version 2 at revision 2.
+- [x] Maven verify passed all 177 tests with zero failures, errors or skips. The suite includes 10 scheduling tests, 18 signed webhook integration tests and an independent HMAC-SHA256 known-answer test.
+
+Interview question — Why check the lease twice if the completion transaction already holds the job row lock? Explain what happens if the writer waits on a duplicate receipt until after its lease expires.
+
+## 2026-12-19 — Day 19 scheduler acceptance
+
+- [x] Mapped all 22 checks to the [walkthrough](DAY19_SCHEDULER.md), [Postman requests](../requests/day19-scheduler.postman_collection.json), SQL and PostgreSQL Testcontainers cases.
+- [x] Newman 6.2.2 passed 38 requests and 69 assertions in stages against the packaged app, Java mock CRM and disposable PostgreSQL 17 database. The primary source reached revision 3 at `cursor-003` with three receipts. The secondary source retained its original customer UUID and link time across the scheduled update.
+- [x] Confirmed that 503, timeout and 429 failures preserved the checkpoint. Restarting the application against the same database resumed the schedule, and a successful retry cleared its errors. The 429 fixture used the 60-second fallback. Both jobs were disabled at the end.
+- [x] Re-ran Maven verify with Java 21. All 177 tests passed with zero failures, errors or skips. The lease tests moved PostgreSQL timestamps to exercise expiry, fencing and rollback without waiting for a real lease to time out.
