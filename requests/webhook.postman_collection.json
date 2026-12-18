@@ -1,0 +1,786 @@
+{
+  "info": {
+    "name": "ContextFabric | M7b signed webhooks",
+    "description": "Send requests manually in order using Postman desktop and no active environment. Start the worker first. After 02, configure .env.webhooks and the Postman Local Vault secret cf-webhook-<whSourceId>, enable Allow Vault secrets in scripts, then restart the app. See docs/WEBHOOK_POSTMAN.md. Requests 03–08 verify delivery and retries. 09–12 are expected errors. 13–17 are optional and require the customer UUID lookup after 14. No secret belongs in collection variables.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "whBaseUrl",
+      "value": "http://127.0.0.1:8081",
+      "type": "string"
+    },
+    {
+      "key": "whTenantId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "whSourceId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "whCreatedReceipt",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "whUpdatedReceipt",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "whCustomerReceipt",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "whSourceCustomerId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "whCanonicalId",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "A | Register once",
+      "description": "Send 01 and 02 manually. Stop here to configure a unique signing key and restart the server.",
+      "item": [
+        {
+          "name": "01. Create the lab tenant",
+          "request": {
+            "method": "POST",
+            "url": "{{whBaseUrl}}/api/v1/tenants",
+            "description": "Create a fresh, isolated tenant. Starting again resets all saved identifiers.",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Shopify.co Webhook Lab\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", () => pm.expect([201]).to.include(pm.response.code));",
+                  "if ([201].includes(pm.response.code)) {",
+                  "    const body = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    pm.test(\"01. Create the lab tenant\", () => {",
+                  "        pm.expect(body.id).to.be.a(\"string\").and.not.empty;",
+                  "        vars.set(\"whTenantId\", body.id);",
+                  "        for (const key of [\"whSourceId\",\"whCreatedReceipt\",\"whUpdatedReceipt\",\"whCustomerReceipt\",\"whSourceCustomerId\",\"whCanonicalId\"]) vars.set(key, \"\");",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "02. Register Support as WEBHOOK",
+          "request": {
+            "method": "POST",
+            "url": "{{whBaseUrl}}/api/v1/tenants/{{whTenantId}}/sources",
+            "description": "Pause after registration. Use the returned id to configure the key in .env.webhooks and Local Vault before 03. Restart ContextFabric.",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Support\",\n  \"type\": \"WEBHOOK\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", () => pm.expect([201]).to.include(pm.response.code));",
+                  "if ([201].includes(pm.response.code)) {",
+                  "    const body = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    pm.test(\"02. Register Support as WEBHOOK\", () => {",
+                  "        pm.expect(body.type).to.equal(\"WEBHOOK\");",
+                  "        pm.expect(body.status).to.equal(\"REGISTERED\");",
+                  "        pm.expect(body.id).to.be.a(\"string\").and.not.empty;",
+                  "        vars.set(\"whSourceId\", body.id);",
+                  "        for (const key of [\"whCreatedReceipt\",\"whUpdatedReceipt\",\"whCustomerReceipt\",\"whSourceCustomerId\",\"whCanonicalId\"]) vars.set(key, \"\");",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "B | Ticket delivery and retries",
+      "description": "Use Send in order. Wait for COMPLETED at each receipt. Webhook requests are signed by the collection pre-request script.",
+      "item": [
+        {
+          "name": "03. Create ticket SUP-501",
+          "request": {
+            "method": "POST",
+            "url": "{{whBaseUrl}}/api/v1/tenants/{{whTenantId}}/sources/{{whSourceId}}/webhooks",
+            "description": "Expect 201 on first delivery. A repeat gets 200 and reuses the receipt.",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"eventId\": \"SUP-EVT-501\",\n  \"type\": \"ticket.created\",\n  \"data\": {\n    \"ticketId\": \"SUP-501\",\n    \"customerId\": \"CONTACT-902\",\n    \"subject\": \"Product delivery delayed\",\n    \"priority\": \"HIGH\",\n    \"status\": \"OPEN\",\n    \"sourceVersion\": 1\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201 or 200\", () => pm.expect([201,200]).to.include(pm.response.code));",
+                  "if ([201,200].includes(pm.response.code)) {",
+                  "    const body = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    pm.test(\"03. Create ticket SUP-501\", () => {",
+                  "        pm.expect(body.externalEventId).to.equal(\"SUP-EVT-501\");",
+                  "        pm.expect(body.eventType).to.equal(\"ticket.created\");",
+                  "        pm.expect(body.id).to.be.a(\"string\").and.not.empty;",
+                  "        if (pm.response.code === 201) {",
+                  "            pm.expect(pm.response.headers.get(\"Location\")).to.include(\"/events/\" + body.id);",
+                  "            pm.expect(body.status).to.equal(\"RECEIVED\");",
+                  "        }",
+                  "        if (vars.get(\"whCreatedReceipt\")) pm.expect(body.id).to.equal(vars.get(\"whCreatedReceipt\"));",
+                  "        vars.set(\"whCreatedReceipt\", body.id);",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "04. Check the create receipt",
+          "request": {
+            "method": "GET",
+            "url": "{{whBaseUrl}}/api/v1/tenants/{{whTenantId}}/sources/{{whSourceId}}/events/{{whCreatedReceipt}}",
+            "description": "Send again if RECEIVED or PROCESSING. Wait for COMPLETED before continuing. An HTTP 200 alone only means the receipt exists.",
+            "header": []
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.expect([200]).to.include(pm.response.code));",
+                  "if ([200].includes(pm.response.code)) {",
+                  "    const body = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    pm.test(\"04. Check the create receipt\", () => {",
+                  "        pm.expect(body.id).to.equal(vars.get(\"whCreatedReceipt\"));",
+                  "        pm.expect(body.externalEventId).to.equal(\"SUP-EVT-501\");",
+                  "        pm.expect(body.status, \"Repeat this GET until the worker finishes\").to.equal(\"COMPLETED\");",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "05. Retry the same delivery",
+          "request": {
+            "method": "POST",
+            "url": "{{whBaseUrl}}/api/v1/tenants/{{whTenantId}}/sources/{{whSourceId}}/webhooks",
+            "description": "The signature is recomputed. The event ID and content are unchanged. Expect the same completed receipt.",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"eventId\": \"SUP-EVT-501\",\n  \"type\": \"ticket.created\",\n  \"data\": {\n    \"ticketId\": \"SUP-501\",\n    \"customerId\": \"CONTACT-902\",\n    \"subject\": \"Product delivery delayed\",\n    \"priority\": \"HIGH\",\n    \"status\": \"OPEN\",\n    \"sourceVersion\": 1\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.expect([200]).to.include(pm.response.code));",
+                  "if ([200].includes(pm.response.code)) {",
+                  "    const body = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    pm.test(\"05. Retry the same delivery\", () => {",
+                  "        pm.expect(body.id).to.equal(vars.get(\"whCreatedReceipt\"));",
+                  "        pm.expect(body.status).to.equal(\"COMPLETED\");",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "06. Reuse the ID with a different priority",
+          "request": {
+            "method": "POST",
+            "url": "{{whBaseUrl}}/api/v1/tenants/{{whTenantId}}/sources/{{whSourceId}}/webhooks",
+            "description": "A valid signature cannot change an existing event. The conflicting HIGH to LOW change must return 409.",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"eventId\": \"SUP-EVT-501\",\n  \"type\": \"ticket.created\",\n  \"data\": {\n    \"ticketId\": \"SUP-501\",\n    \"customerId\": \"CONTACT-902\",\n    \"subject\": \"Product delivery delayed\",\n    \"priority\": \"LOW\",\n    \"status\": \"OPEN\",\n    \"sourceVersion\": 1\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 409\", () => pm.expect([409]).to.include(pm.response.code));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "07. Resolve the ticket at version 2",
+          "request": {
+            "method": "POST",
+            "url": "{{whBaseUrl}}/api/v1/tenants/{{whTenantId}}/sources/{{whSourceId}}/webhooks",
+            "description": "Send a new event ID with a complete snapshot. The receipt ID must differ from the original.",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"eventId\": \"SUP-EVT-502\",\n  \"type\": \"ticket.updated\",\n  \"data\": {\n    \"ticketId\": \"SUP-501\",\n    \"customerId\": \"CONTACT-902\",\n    \"subject\": \"Product delivery delayed\",\n    \"priority\": \"HIGH\",\n    \"status\": \"RESOLVED\",\n    \"sourceVersion\": 2\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201 or 200\", () => pm.expect([201,200]).to.include(pm.response.code));",
+                  "if ([201,200].includes(pm.response.code)) {",
+                  "    const body = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    pm.test(\"07. Resolve the ticket at version 2\", () => {",
+                  "        pm.expect(body.externalEventId).to.equal(\"SUP-EVT-502\");",
+                  "        pm.expect(body.eventType).to.equal(\"ticket.updated\");",
+                  "        pm.expect(body.id).to.be.a(\"string\").and.not.empty;",
+                  "        if (pm.response.code === 201) {",
+                  "            pm.expect(pm.response.headers.get(\"Location\")).to.include(\"/events/\" + body.id);",
+                  "            pm.expect(body.status).to.equal(\"RECEIVED\");",
+                  "        }",
+                  "        if (vars.get(\"whUpdatedReceipt\")) pm.expect(body.id).to.equal(vars.get(\"whUpdatedReceipt\"));",
+                  "        pm.expect(body.id).not.to.equal(vars.get(\"whCreatedReceipt\"));",
+                  "        vars.set(\"whUpdatedReceipt\", body.id);",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "08. Check the update receipt",
+          "request": {
+            "method": "GET",
+            "url": "{{whBaseUrl}}/api/v1/tenants/{{whTenantId}}/sources/{{whSourceId}}/events/{{whUpdatedReceipt}}",
+            "description": "Send again if RECEIVED or PROCESSING. Wait for COMPLETED before continuing. An HTTP 200 alone only means the receipt exists.",
+            "header": []
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.expect([200]).to.include(pm.response.code));",
+                  "if ([200].includes(pm.response.code)) {",
+                  "    const body = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    pm.test(\"08. Check the update receipt\", () => {",
+                  "        pm.expect(body.id).to.equal(vars.get(\"whUpdatedReceipt\"));",
+                  "        pm.expect(body.externalEventId).to.equal(\"SUP-EVT-502\");",
+                  "        pm.expect(body.status, \"Repeat this GET until the worker finishes\").to.equal(\"COMPLETED\");",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "C | Expected rejections",
+      "description": "Each request deliberately fails. The Postman tests pass when the receiver rejects it with the expected status.",
+      "item": [
+        {
+          "name": "09. Corrupt the signature",
+          "request": {
+            "method": "POST",
+            "url": "{{whBaseUrl}}/api/v1/tenants/{{whTenantId}}/sources/{{whSourceId}}/webhooks",
+            "description": "The request script changes one hex digit after the collection signs the body.",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"eventId\": \"LAB-REJECT-9\",\n  \"type\": \"ticket.created\",\n  \"data\": {\n    \"ticketId\": \"SUP-501\",\n    \"customerId\": \"CONTACT-902\",\n    \"subject\": \"Product delivery delayed\",\n    \"priority\": \"HIGH\",\n    \"status\": \"OPEN\",\n    \"sourceVersion\": 1\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const header = \"X-Webhook-Signature\";",
+                  "const original = pm.request.headers.get(header);",
+                  "pm.request.headers.upsert({key: header, value: original.slice(0, -1) + (original.endsWith(\"0\") ? \"1\" : \"0\")});"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 401\", () => pm.expect([401]).to.include(pm.response.code));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "10. Sign an expired timestamp",
+          "request": {
+            "method": "POST",
+            "url": "{{whBaseUrl}}/api/v1/tenants/{{whTenantId}}/sources/{{whSourceId}}/webhooks",
+            "description": "A correctly signed Unix timestamp of 1 falls outside the five-minute window.",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Webhook-Timestamp",
+                "value": "1"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"eventId\": \"LAB-REJECT-10\",\n  \"type\": \"ticket.created\",\n  \"data\": {\n    \"ticketId\": \"SUP-501\",\n    \"customerId\": \"CONTACT-902\",\n    \"subject\": \"Product delivery delayed\",\n    \"priority\": \"HIGH\",\n    \"status\": \"OPEN\",\n    \"sourceVersion\": 1\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 401\", () => pm.expect([401]).to.include(pm.response.code));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "11. Omit the signature",
+          "request": {
+            "method": "POST",
+            "url": "{{whBaseUrl}}/api/v1/tenants/{{whTenantId}}/sources/{{whSourceId}}/webhooks",
+            "description": "Remove the generated signature before sending.",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"eventId\": \"LAB-REJECT-11\",\n  \"type\": \"ticket.created\",\n  \"data\": {\n    \"ticketId\": \"SUP-501\",\n    \"customerId\": \"CONTACT-902\",\n    \"subject\": \"Product delivery delayed\",\n    \"priority\": \"HIGH\",\n    \"status\": \"OPEN\",\n    \"sourceVersion\": 1\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.request.headers.remove(\"X-Webhook-Signature\");"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 401\", () => pm.expect([401]).to.include(pm.response.code));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "12. Sign an invalid envelope",
+          "request": {
+            "method": "POST",
+            "url": "{{whBaseUrl}}/api/v1/tenants/{{whTenantId}}/sources/{{whSourceId}}/webhooks",
+            "description": "A correctly signed event with array data fails envelope validation before ingestion.",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"eventId\": \"LAB-REJECT-12\",\n  \"type\": \"ticket.created\",\n  \"data\": []\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 400\", () => pm.expect([400]).to.include(pm.response.code));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "D | Optional unified context",
+      "description": "Project the Support customer. Use the SQL in docs/WEBHOOK_POSTMAN.md after 14 to set whSourceCustomerId. Then continue with 15–17.",
+      "item": [
+        {
+          "name": "13. Create Support customer CONTACT-902",
+          "request": {
+            "method": "POST",
+            "url": "{{whBaseUrl}}/api/v1/tenants/{{whTenantId}}/sources/{{whSourceId}}/webhooks",
+            "description": "Deliver the customer after its ticket through the same source.",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"eventId\": \"SUP-CUSTOMER-902\",\n  \"type\": \"customer.created\",\n  \"data\": {\n    \"customerId\": \"CONTACT-902\",\n    \"name\": \"Alex Rivera\",\n    \"email\": \"alex.rivera@example.com\",\n    \"sourceVersion\": 1\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201 or 200\", () => pm.expect([201,200]).to.include(pm.response.code));",
+                  "if ([201,200].includes(pm.response.code)) {",
+                  "    const body = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    pm.test(\"13. Create Support customer CONTACT-902\", () => {",
+                  "        pm.expect(body.externalEventId).to.equal(\"SUP-CUSTOMER-902\");",
+                  "        pm.expect(body.eventType).to.equal(\"customer.created\");",
+                  "        pm.expect(body.id).to.be.a(\"string\").and.not.empty;",
+                  "        if (pm.response.code === 201) {",
+                  "            pm.expect(pm.response.headers.get(\"Location\")).to.include(\"/events/\" + body.id);",
+                  "            pm.expect(body.status).to.equal(\"RECEIVED\");",
+                  "        }",
+                  "        if (vars.get(\"whCustomerReceipt\")) pm.expect(body.id).to.equal(vars.get(\"whCustomerReceipt\"));",
+                  "        vars.set(\"whCustomerReceipt\", body.id);",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "14. Check the customer receipt",
+          "request": {
+            "method": "GET",
+            "url": "{{whBaseUrl}}/api/v1/tenants/{{whTenantId}}/sources/{{whSourceId}}/events/{{whCustomerReceipt}}",
+            "description": "Send again if RECEIVED or PROCESSING. Wait for COMPLETED before continuing. An HTTP 200 alone only means the receipt exists.",
+            "header": []
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.expect([200]).to.include(pm.response.code));",
+                  "if ([200].includes(pm.response.code)) {",
+                  "    const body = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    pm.test(\"14. Check the customer receipt\", () => {",
+                  "        pm.expect(body.id).to.equal(vars.get(\"whCustomerReceipt\"));",
+                  "        pm.expect(body.externalEventId).to.equal(\"SUP-CUSTOMER-902\");",
+                  "        pm.expect(body.status, \"Repeat this GET until the worker finishes\").to.equal(\"COMPLETED\");",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "15. Verify the projected customer",
+          "request": {
+            "method": "GET",
+            "url": "{{whBaseUrl}}/api/v1/tenants/{{whTenantId}}/sources/{{whSourceId}}/customers/{{whSourceCustomerId}}",
+            "description": "Use customers.id from the scoped SQL lookup. The event receipt UUID identifies a different row.",
+            "header": []
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.variables.get(\"whSourceCustomerId\")) throw new Error(\"Set whSourceCustomerId from customers.id using the SQL after 14.\");"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.expect([200]).to.include(pm.response.code));",
+                  "if ([200].includes(pm.response.code)) {",
+                  "    const body = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    pm.test(\"15. Verify the projected customer\", () => {",
+                  "        pm.expect(body.id).to.equal(vars.get(\"whSourceCustomerId\"));",
+                  "        pm.expect(body.sourceId).to.equal(vars.get(\"whSourceId\"));",
+                  "        pm.expect(body.externalCustomerId).to.equal(\"CONTACT-902\");",
+                  "        pm.expect(body.lastEventId).to.equal(vars.get(\"whCustomerReceipt\"));",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "16. Create the canonical customer",
+          "request": {
+            "method": "POST",
+            "url": "{{whBaseUrl}}/api/v1/tenants/{{whTenantId}}/canonical-customers",
+            "description": "Create a canonical identity from the projected Support customer. Repeating returns the same identity.",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sourceCustomerId\": \"{{whSourceCustomerId}}\",\n  \"evidenceRef\": \"WEBHOOK-LAB-902\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.variables.get(\"whSourceCustomerId\")) throw new Error(\"Set whSourceCustomerId from customers.id using the SQL after 14.\");"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201 or 200\", () => pm.expect([201,200]).to.include(pm.response.code));",
+                  "if ([201,200].includes(pm.response.code)) {",
+                  "    const body = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    pm.test(\"16. Create the canonical customer\", () => {",
+                  "        pm.expect(body.id).to.be.a(\"string\").and.not.empty;",
+                  "        vars.set(\"whCanonicalId\", body.id);",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "17. Verify the resolved ticket in context",
+          "request": {
+            "method": "GET",
+            "url": "{{whBaseUrl}}/api/v1/tenants/{{whTenantId}}/canonical-customers/{{whCanonicalId}}/context",
+            "description": "Check that the earlier ticket now appears through the linked identity with version 2 and the update receipt.",
+            "header": []
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.expect([200]).to.include(pm.response.code));",
+                  "if ([200].includes(pm.response.code)) {",
+                  "    const body = pm.response.json();",
+                  "    const vars = pm.collectionVariables;",
+                  "    pm.test(\"17. Verify the resolved ticket in context\", () => {",
+                  "        pm.expect(body.tenantId).to.equal(vars.get(\"whTenantId\"));",
+                  "        pm.expect(body.canonicalCustomerId).to.equal(vars.get(\"whCanonicalId\"));",
+                  "        pm.expect(body.identities.some(i => i.sourceCustomerId === vars.get(\"whSourceCustomerId\") && i.sourceId === vars.get(\"whSourceId\"))).to.equal(true);",
+                  "        const tickets = body.tickets.filter(t => t.sourceId === vars.get(\"whSourceId\") && t.externalTicketId === \"SUP-501\");",
+                  "        pm.expect(tickets.length).to.equal(1);",
+                  "        const ticket = tickets[0];",
+                  "        pm.expect(ticket.externalCustomerId).to.equal(\"CONTACT-902\");",
+                  "        pm.expect(ticket.status).to.equal(\"RESOLVED\");",
+                  "        pm.expect(ticket.sourceVersion).to.equal(2);",
+                  "        pm.expect(ticket.lastEventId).to.equal(vars.get(\"whUpdatedReceipt\"));",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "if (pm.request.url.toString().endsWith(\"/webhooks\")) {",
+          "    const source = pm.variables.get(\"whSourceId\");",
+          "    if (!source) throw new Error(\"Register a WEBHOOK source in request 02 first.\");",
+          "    const name = \"cf-webhook-\" + source;",
+          "    const secret = await pm.vault.get(name);",
+          "    if (!secret || !secret.trim()) throw new Error(\"Set the Local Vault secret named \" + name);",
+          "    // Request 10 supplies a fixed old timestamp. Every other request uses the current time.",
+          "    const timestamp = pm.request.headers.get(\"X-Webhook-Timestamp\") || String(Math.floor(Date.now() / 1000));",
+          "    const raw = pm.variables.replaceIn(pm.request.body.raw);",
+          "    const utf8 = new TextEncoder();",
+          "    const key = await crypto.subtle.importKey(\"raw\", utf8.encode(secret), { name: \"HMAC\", hash: \"SHA-256\" }, false, [\"sign\"]);",
+          "    const mac = await crypto.subtle.sign(\"HMAC\", key, utf8.encode(timestamp + \".\" + raw));",
+          "    const hex = Array.from(new Uint8Array(mac), b => b.toString(16).padStart(2, \"0\")).join(\"\");",
+          "    pm.request.headers.upsert({ key: \"X-Webhook-Timestamp\", value: timestamp });",
+          "    pm.request.headers.upsert({ key: \"X-Webhook-Signature\", value: \"sha256=\" + hex });",
+          "}"
+        ]
+      }
+    }
+  ]
+}

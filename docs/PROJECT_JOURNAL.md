@@ -1,8 +1,8 @@
 # ContextFabric — Project Journal
 
-**Last updated:** 2026-12-17
+**Last updated:** 2026-12-18
 
-**Current milestone:** M6 reviewed. M7a begins with a pull-based CRM connector.
+**Current milestone** — M7b adds signed webhook delivery alongside M7a CRM polling.
 
 This is the living project record. Keep it at `docs/PROJECT_JOURNAL.md` in the repository and update it in the same commit as each completed milestone. Keep mentorship instructions in `AGENTS.md`. Do not store credentials, tokens, real customer data, or personal information here.
 
@@ -382,3 +382,15 @@ Start future resolution with tenant-local suggestions and recorded evidence. Nev
 - [x] Maven verify passed 148 tests, including 16 connector integration tests, with zero failures, errors or skips.
 
 Interview question — What happens when the process crashes after the database commits but before the HTTP caller receives a response? Explain how to distinguish retrying a page from requesting the next page.
+
+## 2026-12-18 — M7b signed webhook connector
+
+- [x] Added `POST /api/v1/tenants/{tenantId}/sources/{sourceId}/webhooks` for registered WEBHOOK sources. See the [local lab and mock sender](WEBHOOK.md).
+- [x] Limited the incoming stream to 256 KiB, checked source ownership and verified HMAC-SHA256 over the timestamp and original bytes before parsing. The five-minute window limits replay. The source-scoped event ID makes retries safe within and beyond that window.
+- [x] Validated the mapped ingestion request and reused the existing transaction, receipt lookup and worker. No new migration or queue was needed. The webhook key protects this route only. Keep the app on loopback pending application-wide access control.
+- [x] Passed 18 PostgreSQL webhook tests covering clock boundaries, source isolation, tampering, concurrent delivery, conflicts and linked customer context. A separate live HTTP run verified the Java sender, an independently signed version 2 ticket update and the body limit on chunked requests.
+
+- [x] `mvn verify` passed all 166 tests with zero failures, errors or skips.
+- [x] Added the [Postman webhook walkthrough](WEBHOOK_POSTMAN.md) and [17-request collection](../requests/webhook.postman_collection.json). A Node harness ran the collection scripts with a simulated Local Vault against the application and an isolated PostgreSQL database. After three accepted events, unified context showed CONTACT-902 and one resolved SUP-501 at version 2.
+
+Interview question — A sender times out after the database commits and retries ten minutes later. Which fields must it preserve, which must it regenerate, and how does the receiver prevent a second projection?

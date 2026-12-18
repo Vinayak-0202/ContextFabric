@@ -68,6 +68,10 @@ The suite covers tenant onboarding, source registration and lookup, tenant isola
 
 Use the [manual CRM sync lab](docs/CRM_SYNC.md) and [Postman collection](requests/crm-sync.postman_collection.json) to fetch one changes page at a time. Register a REST source and call `POST /api/v1/tenants/{tenantId}/sources/{sourceId}/sync/customer-changes`. The checkpoint advances in the transaction that accepts the page. The existing worker projects those receipts asynchronously.
 
+## Receive signed webhooks
+
+Import the [signed webhook Postman collection](requests/webhook.postman_collection.json) and follow the [step-by-step guide](docs/WEBHOOK_POSTMAN.md). It covers source registration, local signing keys, delivery, retries, rejection tests and unified context. The [Java sender lab](docs/WEBHOOK.md) exercises the same endpoint at `POST /api/v1/tenants/{tenantId}/sources/{sourceId}/webhooks`.
+
 ## Run the processing worker locally
 
 Scheduling is disabled by default. In PowerShell, enable it before starting ContextFabric.

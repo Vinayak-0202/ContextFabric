@@ -40,7 +40,8 @@ try {
     }
 
     Write-Host "Starting ContextFabric at http://127.0.0.1:$Port"
-    & .\mvnw.cmd '-Dspring-boot.run.jvmArguments=-Duser.timezone=UTC' "-Dspring-boot.run.arguments=--server.port=$Port" spring-boot:run
+    # spring-boot:run enters test-compile. Build only application classes for local startup.
+    & .\mvnw.cmd '-Dmaven.test.skip=true' '-Dspring-boot.run.jvmArguments=-Duser.timezone=UTC' "-Dspring-boot.run.arguments=--server.port=$Port" spring-boot:run
     exit $LASTEXITCODE
 } finally {
     $env:CF_DB_PASSWORD = $previousPassword
