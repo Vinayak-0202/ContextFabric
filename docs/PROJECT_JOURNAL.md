@@ -1,8 +1,8 @@
 # ContextFabric — Project Journal
 
-**Last updated:** 2026-12-19
+**Last updated:** 2026-12-21
 
-**Current milestone** — M7c adds durable scheduling for REST customer synchronization.
+**Current milestone:** M7d multi-stream REST connector dispatch and independent schedules implemented and tested.
 
 This is the living project record. Keep it at `docs/PROJECT_JOURNAL.md` in the repository and update it in the same commit as each completed milestone. Keep mentorship instructions in `AGENTS.md`. Do not store credentials, tokens, real customer data, or personal information here.
 
@@ -412,3 +412,36 @@ Interview question — Why check the lease twice if the completion transaction a
 - [x] Newman 6.2.2 passed 38 requests and 69 assertions in stages against the packaged app, Java mock CRM and disposable PostgreSQL 17 database. The primary source reached revision 3 at `cursor-003` with three receipts. The secondary source retained its original customer UUID and link time across the scheduled update.
 - [x] Confirmed that 503, timeout and 429 failures preserved the checkpoint. Restarting the application against the same database resumed the schedule, and a successful retry cleared its errors. The 429 fixture used the 60-second fallback. Both jobs were disabled at the end.
 - [x] Re-ran Maven verify with Java 21. All 177 tests passed with zero failures, errors or skips. The lease tests moved PostgreSQL timestamps to exercise expiry, fencing and rollback without waiting for a real lease to time out.
+
+## Day 20 | M7d — Multi-stream REST connector dispatch
+
+One registered REST source can now ingest customers and orders independently. The customer URLs, fixture, cursor and event IDs remain unchanged. Both streams use the existing V7 and V8 tables and event worker. All REST sources still use a single configured synthetic feed. Real account binding, credentials, provider capabilities and a shared event namespace remain prerequisites for production use and reconciliation.
+
+| ID | Status | Decision |
+| --- | --- | --- |
+| D059 | Implemented | Use an allowlisted stream-handler registry (Spring-injected implementations keyed by unique stream name, reject duplicates at startup). Each handler fetches one validated page and returns mapped IngestEventRequest list, nextCursor, hasMore. Share HTTP transport/page envelope checks and use existing customer and order normalizers. |
+| D060 | Implemented | Generalize existing endpoints POST /sync/{streamName}, PUT/GET /sync/{streamName}/schedule under tenant and source, preserving customer-changes URLs, return 400 on unsupported stream without HTTP or DB schedule/checkpoint writes, 404 unknown or other tenant; WEBHOOK source 400. Optional GET /sync/streams discovery. |
+| D061 | Implemented | Thread explicit streamName through manual sync, job configuration/claim, runner and checkpoint. Query eligible jobs for registered supported streams instead of hard-coded customer filter; runner dispatches by claim.streamName. Preserve atomic lease checks, revision CAS, retries and one page per job per tick. Per-stream failures never pause another stream. |
+| D062 | Implemented | Extend mock to serve independent order-changes pages containing source-global stable change IDs and order.created/order.updated full snapshots. Reuse OrderNormalizer, OrderEventProcessor, existing raw dedup and source-scoped projection relationship. Do not concatenate user-controlled stream path to URL; registry selects known endpoint. Do not reset existing customer checkpoints or rename legacy event IDs. Lab provider guarantees IDs unique across its streams, and future providers with per-stream IDs need deliberate stable namespace strategy before integration. |
+| D063 | Implemented | Preserve existing single synthetic feed per REST source limitation explicitly. Use independent stream cursors and fixture failure controls. Before reconciliation configure tenant/source provider account and authorized secret refs; support pull + push from same account with stable source/object identity and appropriate rate-limit policy. Real account changes require explicit migration/reset of checkpoints and identity, never silently reuse one account's cursor for another. |
+
+### Acceptance criteria
+
+- [x] Generalize registry and service without duplicate connector pipeline; reject unsupported stream before accepting schedule or calling upstream.
+- [x] Existing customer manual/schedule APIs and V7/V8 rows remain compatible; tests retain old event IDs and checkpoint behavior.
+- [x] Add synthetic order stream, full snapshot validation using OrderNormalizer, stable source-global change IDs, and independent opaque cursors.
+- [x] Schedule customer-changes every 30s and order-changes every 15s on ONE source; inspect two jobs and two checkpoints. Disabling one leaves the other enabled, and each pulls exactly its own dataset.
+- [x] Return 503 for orders only; order cursor unchanged/backoff while customer progress continues. Retry order successfully; failure resets. Validate 429 parsing and defensive response size limits as follow-ups.
+- [x] Integrated manual/scheduled race and expired-lease tests retain integrity per stream. Replay a page and show unchanged raw receipt count; detect conflicting source-global change ID rather than silently accepting another event. Keep tenant/source isolation. Test both streams as due work.
+- [x] Project order before its customer; link canonical source customer later and verify order appears in context with same source ID/external customer ID. Update order version and retain projection UUID.
+- [x] Run Maven verify and capture SQL/results/Postman examples. Document lab-only shared-account restriction; no secrets or private customer data.
+
+### Verification on 2026-12-21
+
+Maven verify passed all 184 tests with zero failures, errors or skips, including 33 connector sync tests with PostgreSQL 17. The tests cover order-only 503 recovery, independent leases, rejection of stale and mismatched owners, concurrent manual sync, cross-stream receipt conflicts and late customer linking.
+
+Newman passed 16 requests and 16 assertions against the packaged application, standalone provider and an isolated PostgreSQL database. Customers reached `cursor-003` at a 30-second interval and orders reached `order-cursor-002` at a 15-second interval. Both checkpoints were at revision 2 with zero failures. The final requests paused both schedules. See the [lab guide and SQL](DAY20_MULTI_STREAM.md) and [Postman collection](../requests/day20-multi-stream.postman_collection.json).
+
+Interview questions: Why is a source not a stream? Why should cursor/schedule keys include stream_name? What happens if two streams reuse provider event ID? How do a registry and strategy pattern avoid duplicated scheduling pipelines? Why must provider-wide 429 limits be coordinated separately from per-stream retries?
+
+Next after M7d: source-specific provider account binding and safe reconciliation/recovery; then evidence-based identity resolution and golden records, security, operational hardening and deployment. Kafka/CDC only after demonstrated need; continue modular monolith.

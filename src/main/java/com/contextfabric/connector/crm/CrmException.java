@@ -20,7 +20,7 @@ public class CrmException extends ResponseStatusException {
         return retryAfter;
     }
 
-    static CrmException invalidPage() {
-        return new CrmException(HttpStatus.BAD_GATEWAY, "CRM returned an invalid customer changes page");
+    public static CrmException invalidPage() {
+        return new CrmException(HttpStatus.BAD_GATEWAY, "CRM returned an invalid changes page");
     }
 }

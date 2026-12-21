@@ -1,0 +1,513 @@
+{
+  "info": {
+    "name": "ContextFabric | Day 20 · One REST source, two streams",
+    "description": "Use docs/DAY20_MULTI_STREAM.md. Run folders in order with the default page size of 2. Set multiCustomerId from SQL after folder A. Allow the worker and poller to finish before C. Folder D pauses both jobs.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "multiBaseUrl",
+      "value": "http://localhost:8081",
+      "type": "string"
+    },
+    {
+      "key": "multiTenantId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "multiSourceId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "multiCustomerId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "multiCanonicalId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "multiOrderId",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "A | Create one source and pull orders first",
+      "item": [
+        {
+          "name": "01. Create a fresh tenant",
+          "request": {
+            "method": "POST",
+            "url": "{{multiBaseUrl}}/api/v1/tenants",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"RetailCo Day 20\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"01. Create a fresh tenant\", () => {",
+                  "    pm.response.to.have.status(201);",
+                  "    const b = pm.response.json(), v = pm.collectionVariables;",
+                  "    for (const k of [\"SourceId\",\"CustomerId\",\"CanonicalId\",\"OrderId\"]) v.set(\"multi\" + k, \"\");",
+                  "    v.set(\"multiTenantId\", b.id);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "02. Register Commerce",
+          "request": {
+            "method": "POST",
+            "url": "{{multiBaseUrl}}/api/v1/tenants/{{multiTenantId}}/sources",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Commerce\",\n  \"type\": \"REST\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"02. Register Commerce\", () => {",
+                  "    pm.response.to.have.status(201);",
+                  "    const b = pm.response.json(), v = pm.collectionVariables;",
+                  "    pm.expect(b.type).to.equal(\"REST\");",
+                  "    v.set(\"multiSourceId\", b.id);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "03. List supported streams",
+          "request": {
+            "method": "GET",
+            "url": "{{multiBaseUrl}}/api/v1/tenants/{{multiTenantId}}/sources/{{multiSourceId}}/sync/streams"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"03. List supported streams\", () => {",
+                  "    pm.response.to.have.status(200);",
+                  "    const b = pm.response.json(), v = pm.collectionVariables;",
+                  "    pm.expect(b.supportedStreams).to.eql([\"customer-changes\",\"order-changes\"]);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "04. Reject unsupported tickets",
+          "request": {
+            "method": "POST",
+            "url": "{{multiBaseUrl}}/api/v1/tenants/{{multiTenantId}}/sources/{{multiSourceId}}/sync/ticket-changes"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"04. Reject unsupported tickets\", () => {",
+                  "    pm.response.to.have.status(400);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "05. Pull the order",
+          "request": {
+            "method": "POST",
+            "url": "{{multiBaseUrl}}/api/v1/tenants/{{multiTenantId}}/sources/{{multiSourceId}}/sync/order-changes"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"05. Pull the order\", () => {",
+                  "    pm.response.to.have.status(200);",
+                  "    const b = pm.response.json(), v = pm.collectionVariables;",
+                  "    pm.expect(b).to.include({stream:\"order-changes\", inserted:1, hasMore:false, checkpointRevision:1});",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "06. Pull the customers",
+          "request": {
+            "method": "POST",
+            "url": "{{multiBaseUrl}}/api/v1/tenants/{{multiTenantId}}/sources/{{multiSourceId}}/sync/customer-changes"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"06. Pull the customers\", () => {",
+                  "    pm.response.to.have.status(200);",
+                  "    const b = pm.response.json(), v = pm.collectionVariables;",
+                  "    pm.expect(b).to.include({stream:\"customer-changes\", inserted:2, hasMore:true, checkpointRevision:1});",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "B | Set multiCustomerId from SQL, link and enable polling",
+      "item": [
+        {
+          "name": "07. Create canonical customer",
+          "request": {
+            "method": "POST",
+            "url": "{{multiBaseUrl}}/api/v1/tenants/{{multiTenantId}}/canonical-customers",
+            "description": "Set multiCustomerId to the customers.id UUID for CUS-101 from this source before sending.",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sourceCustomerId\": \"{{multiCustomerId}}\",\n  \"evidenceRef\": \"DAY20-ORDER-LINK\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"07. Create canonical customer\", () => {",
+                  "    pm.response.to.have.status(201);",
+                  "    const b = pm.response.json(), v = pm.collectionVariables;",
+                  "    v.set(\"multiCanonicalId\", b.id);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "08. Check the original order",
+          "request": {
+            "method": "GET",
+            "url": "{{multiBaseUrl}}/api/v1/tenants/{{multiTenantId}}/canonical-customers/{{multiCanonicalId}}/context"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"08. Check the original order\", () => {",
+                  "    pm.response.to.have.status(200);",
+                  "    const b = pm.response.json(), v = pm.collectionVariables;",
+                  "    pm.expect(b.identities[0].sourceCustomerId).to.equal(v.get(\"multiCustomerId\"));",
+                  "    pm.expect(b.identities[0].sourceVersion).to.equal(1);",
+                  "    pm.expect(b.orders).to.have.length(1);",
+                  "    const order = b.orders[0];",
+                  "    pm.expect(order.sourceId).to.equal(v.get(\"multiSourceId\"));",
+                  "    pm.expect(order).to.include({externalOrderId:\"ORD-501\", externalCustomerId:\"CUS-101\", status:\"CREATED\", sourceVersion:1, currency:\"INR\", amountMinor:149900});",
+                  "    v.set(\"multiOrderId\", order.id);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "09. Poll customers every 30 seconds",
+          "request": {
+            "method": "PUT",
+            "url": "{{multiBaseUrl}}/api/v1/tenants/{{multiTenantId}}/sources/{{multiSourceId}}/sync/customer-changes/schedule",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": true,\n  \"intervalSeconds\": 30\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"09. Poll customers every 30 seconds\", () => {",
+                  "    pm.response.to.have.status(200);",
+                  "    const b = pm.response.json(), v = pm.collectionVariables;",
+                  "    pm.expect(b.streamName).to.equal(\"customer-changes\");",
+                  "    pm.expect(b.enabled).to.equal(true);",
+                  "    pm.expect(b.intervalSeconds).to.equal(30);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "10. Poll orders every 15 seconds",
+          "request": {
+            "method": "PUT",
+            "url": "{{multiBaseUrl}}/api/v1/tenants/{{multiTenantId}}/sources/{{multiSourceId}}/sync/order-changes/schedule",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": true,\n  \"intervalSeconds\": 15\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"10. Poll orders every 15 seconds\", () => {",
+                  "    pm.response.to.have.status(200);",
+                  "    const b = pm.response.json(), v = pm.collectionVariables;",
+                  "    pm.expect(b.streamName).to.equal(\"order-changes\");",
+                  "    pm.expect(b.enabled).to.equal(true);",
+                  "    pm.expect(b.intervalSeconds).to.equal(15);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "C | After both jobs succeed and the worker projects updates",
+      "item": [
+        {
+          "name": "11. Inspect customers",
+          "request": {
+            "method": "GET",
+            "url": "{{multiBaseUrl}}/api/v1/tenants/{{multiTenantId}}/sources/{{multiSourceId}}/sync/customer-changes/schedule"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"11. Inspect customers\", () => {",
+                  "    pm.response.to.have.status(200);",
+                  "    const b = pm.response.json(), v = pm.collectionVariables;",
+                  "    pm.expect(b.streamName).to.equal(\"customer-changes\");",
+                  "    pm.expect(b.enabled).to.equal(true);",
+                  "    pm.expect(b.lastSuccessAt).to.be.a(\"string\");",
+                  "    pm.expect(b.consecutiveFailures).to.equal(0);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "12. Inspect orders",
+          "request": {
+            "method": "GET",
+            "url": "{{multiBaseUrl}}/api/v1/tenants/{{multiTenantId}}/sources/{{multiSourceId}}/sync/order-changes/schedule"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"12. Inspect orders\", () => {",
+                  "    pm.response.to.have.status(200);",
+                  "    const b = pm.response.json(), v = pm.collectionVariables;",
+                  "    pm.expect(b.streamName).to.equal(\"order-changes\");",
+                  "    pm.expect(b.enabled).to.equal(true);",
+                  "    pm.expect(b.lastSuccessAt).to.be.a(\"string\");",
+                  "    pm.expect(b.consecutiveFailures).to.equal(0);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "13. Verify payment and stable UUID",
+          "request": {
+            "method": "GET",
+            "url": "{{multiBaseUrl}}/api/v1/tenants/{{multiTenantId}}/canonical-customers/{{multiCanonicalId}}/context"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"13. Verify payment and stable UUID\", () => {",
+                  "    pm.response.to.have.status(200);",
+                  "    const b = pm.response.json(), v = pm.collectionVariables;",
+                  "    pm.expect(b.identities[0].sourceCustomerId).to.equal(v.get(\"multiCustomerId\"));",
+                  "    pm.expect(b.identities[0].sourceVersion).to.equal(2);",
+                  "    pm.expect(b.orders).to.have.length(1);",
+                  "    const order = b.orders[0];",
+                  "    pm.expect(order.sourceId).to.equal(v.get(\"multiSourceId\"));",
+                  "    pm.expect(order).to.include({externalOrderId:\"ORD-501\", externalCustomerId:\"CUS-101\", status:\"PAID\", sourceVersion:2, currency:\"INR\", amountMinor:149900});",
+                  "    pm.expect(order.id).to.equal(v.get(\"multiOrderId\"));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "D | Pause independently and finish",
+      "item": [
+        {
+          "name": "14. Pause orders",
+          "request": {
+            "method": "PUT",
+            "url": "{{multiBaseUrl}}/api/v1/tenants/{{multiTenantId}}/sources/{{multiSourceId}}/sync/order-changes/schedule",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": false,\n  \"intervalSeconds\": 15\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"14. Pause orders\", () => {",
+                  "    pm.response.to.have.status(200);",
+                  "    const b = pm.response.json(), v = pm.collectionVariables;",
+                  "    pm.expect(b.streamName).to.equal(\"order-changes\");",
+                  "    pm.expect(b.enabled).to.equal(false);",
+                  "    pm.expect(b.intervalSeconds).to.equal(15);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "15. Customers are still enabled",
+          "request": {
+            "method": "GET",
+            "url": "{{multiBaseUrl}}/api/v1/tenants/{{multiTenantId}}/sources/{{multiSourceId}}/sync/customer-changes/schedule"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"15. Customers are still enabled\", () => {",
+                  "    pm.response.to.have.status(200);",
+                  "    const b = pm.response.json(), v = pm.collectionVariables;",
+                  "    pm.expect(b.streamName).to.equal(\"customer-changes\");",
+                  "    pm.expect(b.enabled).to.equal(true);",
+                  "    pm.expect(b.lastSuccessAt).to.be.a(\"string\");",
+                  "    pm.expect(b.consecutiveFailures).to.equal(0);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "16. Pause customers",
+          "request": {
+            "method": "PUT",
+            "url": "{{multiBaseUrl}}/api/v1/tenants/{{multiTenantId}}/sources/{{multiSourceId}}/sync/customer-changes/schedule",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": false,\n  \"intervalSeconds\": 30\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"16. Pause customers\", () => {",
+                  "    pm.response.to.have.status(200);",
+                  "    const b = pm.response.json(), v = pm.collectionVariables;",
+                  "    pm.expect(b.streamName).to.equal(\"customer-changes\");",
+                  "    pm.expect(b.enabled).to.equal(false);",
+                  "    pm.expect(b.intervalSeconds).to.equal(30);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

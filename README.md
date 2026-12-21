@@ -64,7 +64,9 @@ Start Docker and run `.\mvnw.cmd verify` from the project root. On Linux or macO
 
 The suite covers tenant onboarding, source registration and lookup, tenant isolation, ingestion, customer projection, and worker claim and recovery behavior. Use `.\mvnw.cmd -Dtest=SourceServiceTests test` for concurrent source registration and rollback, or `.\mvnw.cmd "-Dtest=EventWorkRepositoryTests,EventWorkerTests,CustomerProjectionTests" test` for processing.
 
-## Pull CRM customer changes
+## Pull customer and order changes
+
+Follow the [Day 20 multi-stream lab](docs/DAY20_MULTI_STREAM.md) with the [Postman collection](requests/day20-multi-stream.postman_collection.json) to poll customers and orders independently on one REST source. Discover streams with `GET /api/v1/tenants/{tenantId}/sources/{sourceId}/sync/streams`. Use `customer-changes` or `order-changes` in the manual and schedule URLs below. Each stream keeps its own cursor, interval, lease and retry history.
 
 Use the [manual CRM sync lab](docs/CRM_SYNC.md) and [Postman collection](requests/crm-sync.postman_collection.json) to fetch one changes page at a time. Register a REST source and call `POST /api/v1/tenants/{tenantId}/sources/{sourceId}/sync/customer-changes`. The checkpoint advances in the transaction that accepts the page. The existing worker projects those receipts asynchronously.
 

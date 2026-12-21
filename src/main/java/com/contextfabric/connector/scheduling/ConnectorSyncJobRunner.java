@@ -36,16 +36,18 @@ public class ConnectorSyncJobRunner {
 
     private void execute(ConnectorSyncClaim claim) {
         try {
-            var page = sync.fetchPage(claim.tenantId(), claim.sourceId());
+            var page = sync.fetchPage(claim.tenantId(), claim.sourceId(), claim.streamName());
             writer.complete(claim, page);
         } catch (StaleSyncLeaseException failure) {
-            LOG.warn("Lost sync lease for source {}", claim.sourceId());
+            LOG.warn("Lost sync lease for source {} stream {}", claim.sourceId(), claim.streamName());
         } catch (CrmException | StaleCheckpointException | EventConflictException failure) {
             var decision = retries.decide(failure, claim.consecutiveFailures());
             if (!jobs.markFailed(claim, decision)) {
-                LOG.warn("Lost sync lease while recording failure for source {}", claim.sourceId());
+                LOG.warn("Lost sync lease while recording failure for source {} stream {}",
+                        claim.sourceId(), claim.streamName());
             } else {
-                LOG.warn("Sync for source {} ended with {}", claim.sourceId(), decision.errorCode());
+                LOG.warn("Sync for source {} stream {} ended with {}",
+                        claim.sourceId(), claim.streamName(), decision.errorCode());
             }
         }
     }

@@ -2,6 +2,8 @@
 
 A manual sync fetches one page from a standalone synthetic CRM. Each registered REST source uses the same configured mock feed. Each tenant, source and stream has its own checkpoint. Use a fresh REST source for the lab. To run on a timer, follow [automatic synchronization](#automatic-synchronization).
 
+For customer and order changes on one source, use the [Day 20 multi-stream lab](DAY20_MULTI_STREAM.md). The customer-only steps below still work with the same URLs and checkpoints.
+
 ## Start the two processes
 
 Start Docker Desktop. In one PowerShell terminal at the repository root, launch the mock with Java 21.

@@ -19,7 +19,7 @@ import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.JsonNode;
 
 @RestController
-@RequestMapping("/api/v1/tenants/{tenantId}/sources/{sourceId}/sync/customer-changes/schedule")
+@RequestMapping("/api/v1/tenants/{tenantId}/sources/{sourceId}/sync/{streamName}/schedule")
 public class ConnectorScheduleController {
 
     private final ConnectorSyncService sync;
@@ -32,8 +32,9 @@ public class ConnectorScheduleController {
 
     @PutMapping
     public ConnectorSyncJob configure(@PathVariable @NotBlank @Size(max = 64) String tenantId,
-                                      @PathVariable UUID sourceId, @RequestBody JsonNode request) {
-        sync.requireRestSource(tenantId, sourceId);
+                                      @PathVariable UUID sourceId, @PathVariable String streamName,
+                                      @RequestBody JsonNode request) {
+        sync.requireStream(tenantId, sourceId, streamName);
         JsonNode enabled = request.path("enabled");
         JsonNode interval = request.path("intervalSeconds");
         if (!enabled.isBoolean() || !interval.isIntegralNumber() || !interval.canConvertToInt()
@@ -41,15 +42,15 @@ public class ConnectorScheduleController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "Supply a boolean enabled and an integer intervalSeconds from 5 through 3600");
         }
-        return jobs.configure(tenantId, sourceId, ConnectorSyncService.STREAM,
+        return jobs.configure(tenantId, sourceId, streamName,
                 enabled.booleanValue(), interval.intValue());
     }
 
     @GetMapping
     public ConnectorSyncJob get(@PathVariable @NotBlank @Size(max = 64) String tenantId,
-                                @PathVariable UUID sourceId) {
-        sync.requireRestSource(tenantId, sourceId);
-        return jobs.find(tenantId, sourceId, ConnectorSyncService.STREAM)
+                                @PathVariable UUID sourceId, @PathVariable String streamName) {
+        sync.requireStream(tenantId, sourceId, streamName);
+        return jobs.find(tenantId, sourceId, streamName)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Schedule not configured"));
     }
 

@@ -3,7 +3,7 @@ package com.contextfabric.connector.scheduling;
 import java.util.Optional;
 import java.util.UUID;
 
-import com.contextfabric.connector.ConnectorSyncService;
+import com.contextfabric.connector.stream.ConnectorStreamRegistry;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
@@ -21,9 +21,11 @@ public class JdbcConnectorSyncJobRepository implements ConnectorSyncJobRepositor
             """;
 
     private final JdbcClient jdbc;
+    private final ConnectorStreamRegistry streams;
 
-    public JdbcConnectorSyncJobRepository(JdbcClient jdbc) {
+    public JdbcConnectorSyncJobRepository(JdbcClient jdbc, ConnectorStreamRegistry streams) {
         this.jdbc = jdbc;
+        this.streams = streams;
     }
 
     @Override
@@ -64,7 +66,7 @@ public class JdbcConnectorSyncJobRepository implements ConnectorSyncJobRepositor
                 WITH candidate AS (
                     SELECT tenant_id, source_id, stream_name
                     FROM connector_sync_jobs
-                    WHERE enabled AND stream_name = :streamName
+                    WHERE enabled AND stream_name IN (:streams)
                       AND next_run_at <= statement_timestamp()
                       AND (lease_until IS NULL OR lease_until <= statement_timestamp())
                     ORDER BY next_run_at, tenant_id, source_id, stream_name
@@ -78,7 +80,7 @@ public class JdbcConnectorSyncJobRepository implements ConnectorSyncJobRepositor
                 WHERE (j.tenant_id, j.source_id, j.stream_name) = (c.tenant_id, c.source_id, c.stream_name)
                 RETURNING j.tenant_id, j.source_id, j.stream_name, j.lease_token, j.consecutive_failures
                 """)
-                .param("streamName", ConnectorSyncService.STREAM).param("token", UUID.randomUUID())
+                .param("streams", streams.supportedStreams()).param("token", UUID.randomUUID())
                 .query(ConnectorSyncClaim.class).optional();
     }
 

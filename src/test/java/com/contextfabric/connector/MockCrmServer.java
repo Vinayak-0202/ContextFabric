@@ -14,6 +14,17 @@ import com.sun.net.httpserver.HttpServer;
 public class MockCrmServer {
 
     static final String PATH = "/mock-crm/customer-changes";
+    static final String ORDER_PATH = "/mock-crm/order-changes";
+    private static final List<String> ORDER_CURSORS = List.of("order-cursor-000", "order-cursor-001", "order-cursor-002");
+    private static final List<String> ORDER_CHANGES = List.of(
+            """
+            {"changeId":"ORDER-EVT-101","eventType":"order.created","orderId":"ORD-501","customerId":"CUS-101",
+             "amountMinor":149900,"currency":"INR","status":"CREATED","sourceVersion":1}
+            """,
+            """
+            {"changeId":"ORDER-EVT-102","eventType":"order.updated","orderId":"ORD-501","customerId":"CUS-101",
+             "amountMinor":149900,"currency":"INR","status":"PAID","sourceVersion":2}
+            """);
     private static final List<String> CURSORS = List.of("cursor-000", "cursor-001", "cursor-002", "cursor-003");
     private static final List<String> CHANGES = List.of(
             """
@@ -32,14 +43,18 @@ public class MockCrmServer {
     public static void main(String[] args) throws IOException {
         int port = args.length > 0 ? Integer.parseInt(args[0]) : 9090;
         String mode = args.length > 1 ? args[1] : "normal";
-        if (!List.of("normal", "429", "503", "slow", "invalid-json", "empty").contains(mode)) {
+        String orderMode = args.length > 2 ? args[2] : "normal";
+        var modes = List.of("normal", "429", "503", "slow", "invalid-json", "empty");
+        if (!modes.contains(mode) || !modes.contains(orderMode)) {
             throw new IllegalArgumentException("Choose normal, 429, 503, slow, invalid-json, or empty");
         }
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
         server.createContext(PATH, exchange -> handle(exchange, mode));
+        server.createContext(ORDER_PATH, exchange -> handle(exchange, orderMode));
         server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
         server.start();
         System.out.println("Mock CRM (" + mode + ") at http://127.0.0.1:" + server.getAddress().getPort() + PATH);
+        System.out.println("Orders (" + orderMode + ") at http://127.0.0.1:" + server.getAddress().getPort() + ORDER_PATH);
     }
 
     static void handle(HttpExchange exchange, String mode) throws IOException {
@@ -65,6 +80,9 @@ public class MockCrmServer {
     }
 
     private static void sendPage(HttpExchange exchange, boolean empty) throws IOException {
+        boolean orders = ORDER_PATH.equals(exchange.getRequestURI().getPath());
+        var cursors = orders ? ORDER_CURSORS : CURSORS;
+        var changes = orders ? ORDER_CHANGES : CHANGES;
         int start = 0;
         int limit = 2;
         String query = exchange.getRequestURI().getRawQuery();
@@ -77,7 +95,7 @@ public class MockCrmServer {
                     }
                     String value = URLDecoder.decode(parameter[1], StandardCharsets.UTF_8);
                     switch (parameter[0]) {
-                        case "cursor" -> start = CURSORS.indexOf(value);
+                        case "cursor" -> start = cursors.indexOf(value);
                         case "limit" -> limit = Integer.parseInt(value);
                         default -> throw new IllegalArgumentException();
                     }
@@ -91,11 +109,13 @@ public class MockCrmServer {
             return;
         }
 
-        int end = empty ? start : Math.min(start + limit, CHANGES.size());
-        String items = String.join(",", CHANGES.subList(start, end));
+        // Simulate the payment becoming available on the next poll, after creation.
+        int available = orders ? Math.min(start + 1, changes.size()) : changes.size();
+        int end = empty ? start : Math.min(start + limit, available);
+        String items = String.join(",", changes.subList(start, end));
         respond(exchange, 200, """
                 {"items":[%s],"nextCursor":"%s","hasMore":%s}
-                """.formatted(items, CURSORS.get(end), !empty && end < CHANGES.size()));
+                """.formatted(items, cursors.get(end), !empty && end < available));
     }
 
     static void respond(HttpExchange exchange, int status, String body) throws IOException {

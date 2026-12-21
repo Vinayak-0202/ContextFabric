@@ -25,7 +25,7 @@ public class CrmHttpClient {
 
     private final HttpClient client;
     private final JsonMapper json;
-    private final String endpoint;
+    private final String baseUrl;
     private final int pageSize;
     private final Duration requestTimeout;
 
@@ -39,14 +39,22 @@ public class CrmHttpClient {
         }
         this.client = HttpClient.newBuilder().connectTimeout(connectTimeout).build();
         this.json = json;
-        this.endpoint = baseUrl.replaceFirst("/+$", "") + "/customer-changes";
+        this.baseUrl = baseUrl.replaceFirst("/+$", "");
         this.pageSize = pageSize;
         this.requestTimeout = requestTimeout;
     }
 
-    public CrmChangePage fetch(String cursor) {
+    public CrmChangePage fetchCustomers(String cursor) {
+        return fetch("/customer-changes", cursor);
+    }
+
+    public CrmChangePage fetchOrders(String cursor) {
+        return fetch("/order-changes", cursor);
+    }
+
+    private CrmChangePage fetch(String path, String cursor) {
         String query = cursor == null ? "" : "cursor=" + URLEncoder.encode(cursor, StandardCharsets.UTF_8) + "&";
-        HttpRequest request = HttpRequest.newBuilder(URI.create(endpoint + "?" + query + "limit=" + pageSize))
+        HttpRequest request = HttpRequest.newBuilder(URI.create(baseUrl + path + "?" + query + "limit=" + pageSize))
                 .header("Accept", "application/json")
                 .timeout(requestTimeout)
                 .GET()

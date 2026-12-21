@@ -5,7 +5,7 @@ import java.util.List;
 
 import tools.jackson.databind.JsonNode;
 
-public record CrmChangePage(List<CrmChange> items, String nextCursor, boolean hasMore) {
+public record CrmChangePage(List<JsonNode> items, String nextCursor, boolean hasMore) {
 
     static CrmChangePage fromJson(JsonNode page, String previousCursor, int limit) {
         JsonNode items = page.path("items");
@@ -19,10 +19,8 @@ public record CrmChangePage(List<CrmChange> items, String nextCursor, boolean ha
             throw CrmException.invalidPage();
         }
 
-        List<CrmChange> changes = new ArrayList<>(items.size());
-        for (JsonNode item : items) {
-            changes.add(CrmChange.fromJson(item));
-        }
+        List<JsonNode> changes = new ArrayList<>(items.size());
+        items.forEach(changes::add);
         return new CrmChangePage(List.copyOf(changes), cursor, more.booleanValue());
     }
 }

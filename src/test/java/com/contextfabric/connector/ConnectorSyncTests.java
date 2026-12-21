@@ -25,9 +25,12 @@ import com.contextfabric.connector.scheduling.ConnectorSyncJobRunner;
 import com.contextfabric.connector.scheduling.ConnectorSyncScheduler;
 import com.contextfabric.connector.scheduling.ScheduledSyncPageWriter;
 import com.contextfabric.connector.scheduling.StaleSyncLeaseException;
+import com.contextfabric.connector.stream.ConnectorStreamRegistry;
+import com.contextfabric.connector.sync.StaleCheckpointException;
 import com.contextfabric.context.ContextQueryService;
 import com.contextfabric.identity.CreateCanonicalCustomerRequest;
 import com.contextfabric.identity.IdentityService;
+import com.contextfabric.order.OrderStatus;
 import com.contextfabric.processing.EventWorker;
 import com.contextfabric.source.RegisterSourceRequest;
 import com.contextfabric.source.SourceService;
@@ -74,9 +77,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class ConnectorSyncTests {
 
     private static final String STREAM = "customer-changes";
-    private static final String URL = "/api/v1/tenants/{tenant}/sources/{source}/sync/customer-changes";
+    private static final String ORDERS = "order-changes";
+    private static final String SYNC = "/api/v1/tenants/{tenant}/sources/{source}/sync/";
+    private static final String URL = SYNC + STREAM;
+    private static final String ORDER_URL = SYNC + ORDERS;
     private static final HttpServer CRM = startCrm();
     private static volatile HttpHandler handler;
+    private static volatile HttpHandler orderHandler;
 
     @Autowired private MockMvc mvc;
     @Autowired private JdbcClient jdbc;
@@ -86,6 +93,7 @@ class ConnectorSyncTests {
     @Autowired private EventWorker worker;
     @Autowired private IdentityService identities;
     @Autowired private ContextQueryService context;
+    @Autowired private ConnectorStreamRegistry registry;
 
     private String tenant;
     private UUID source;
@@ -94,6 +102,7 @@ class ConnectorSyncTests {
         try {
             HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             server.createContext(MockCrmServer.PATH, exchange -> handler.handle(exchange));
+            server.createContext(MockCrmServer.ORDER_PATH, exchange -> orderHandler.handle(exchange));
             server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
             server.start();
             return server;
@@ -112,12 +121,13 @@ class ConnectorSyncTests {
         tenant = tenants.create(new CreateTenantRequest("CRM test")).id();
         source = sources.register(tenant, new RegisterSourceRequest("CRM", SourceType.REST)).id();
         handler = exchange -> MockCrmServer.handle(exchange, "normal");
+        orderHandler = exchange -> MockCrmServer.handle(exchange, "normal");
     }
 
     @AfterEach
     void cleanUp() {
         for (String table : List.of("connector_sync_jobs", "connector_checkpoints", "customer_identity_mappings", "canonical_customers",
-                "customers", "raw_events", "sources")) {
+                "customers", "orders", "raw_events", "sources")) {
             jdbc.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").param("tenant", tenant).update();
         }
         jdbc.sql("DELETE FROM tenants WHERE id = :tenant").param("tenant", tenant).update();
@@ -126,6 +136,119 @@ class ConnectorSyncTests {
     @AfterAll
     static void stopCrm() {
         CRM.stop(0);
+    }
+
+    @Test
+    void discoversOnlyRegisteredStreamsAndRejectsDuplicates() throws Exception {
+        mvc.perform(get(SYNC + "streams", tenant, source)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.supportedStreams.length()").value(2))
+                .andExpect(jsonPath("$.supportedStreams[0]").value(STREAM))
+                .andExpect(jsonPath("$.supportedStreams[1]").value(ORDERS));
+        var customer = registry.resolve(STREAM);
+        assertThatThrownBy(() -> new ConnectorStreamRegistry(List.of(customer, customer)))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining(STREAM);
+        assertThatThrownBy(() -> registry.supportedStreams().clear()).isInstanceOf(UnsupportedOperationException.class);
+
+        UUID webhook = sources.register(tenant, new RegisterSourceRequest("Push", SourceType.WEBHOOK)).id();
+        mvc.perform(get(SYNC + "streams", "another", source)).andExpect(status().isNotFound());
+        mvc.perform(get(SYNC + "streams", tenant, webhook)).andExpect(status().isBadRequest());
+        mvc.perform(post(ORDER_URL, tenant, webhook)).andExpect(status().isBadRequest());
+        mvc.perform(post(ORDER_URL, "another", source)).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void unsupportedStreamNeverCreatesWorkOrCallsProvider() throws Exception {
+        AtomicInteger calls = new AtomicInteger();
+        handler = orderHandler = exchange -> {
+            calls.incrementAndGet();
+            MockCrmServer.respond(exchange, 503, "{}");
+        };
+        String unknown = SYNC + "ticket-changes";
+        mvc.perform(post(unknown, tenant, source)).andExpect(status().isBadRequest());
+        mvc.perform(get(unknown + "/schedule", tenant, source)).andExpect(status().isBadRequest());
+        mvc.perform(put(unknown + "/schedule", tenant, source).contentType("application/json")
+                .content("{\"enabled\":true,\"intervalSeconds\":15}")).andExpect(status().isBadRequest());
+        assertThat(calls.get()).isZero();
+        assertThat(checkpoints.findCheckpoint(tenant, source, "ticket-changes")).isEmpty();
+        assertThat(jdbc.sql("SELECT count(*) FROM connector_sync_jobs WHERE source_id = ?")
+                .param(source).query(Long.class).single()).isZero();
+    }
+
+    @Test
+    void orderArrivingFirstAppearsAfterCustomerLinkAndUpdatesInPlace() throws Exception {
+        mvc.perform(post(ORDER_URL, tenant, source)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.stream").value(ORDERS)).andExpect(jsonPath("$.inserted").value(1))
+                .andExpect(jsonPath("$.hasMore").value(false));
+        worker.runOnce();
+        UUID order = jdbc.sql("SELECT id FROM orders WHERE source_id = ?").param(source).query(UUID.class).single();
+        assertThat(checkpoints.findCheckpoint(tenant, source, STREAM)).isEmpty();
+        assertThat(orderCheckpoint().cursorValue()).isEqualTo("order-cursor-001");
+        sync().andExpect(status().isOk()).andExpect(jsonPath("$.inserted").value(3));
+        for (int i = 0; i < 3; i++) {
+            worker.runOnce();
+        }
+        UUID customer = jdbc.sql("SELECT id FROM customers WHERE source_id = ? AND external_customer_id = 'CUS-101'")
+                .param(source).query(UUID.class).single();
+        UUID canonical = identities.create(tenant, new CreateCanonicalCustomerRequest(customer, "ORDER-LINK"))
+                .customer().id();
+        var created = context.getContext(tenant, canonical).orders().getFirst();
+        assertThat(created.id()).isEqualTo(order);
+        assertThat(created.externalOrderId()).isEqualTo("ORD-501");
+        assertThat(created.sourceId()).isEqualTo(source);
+        assertThat(created.externalCustomerId()).isEqualTo("CUS-101");
+        assertThat(created.amountMinor()).isEqualTo(149900);
+        assertThat(created.currency()).isEqualTo("INR");
+        assertThat(created.status()).isEqualTo(OrderStatus.CREATED);
+
+        mvc.perform(post(ORDER_URL, tenant, source)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.checkpointRevision").value(2));
+        worker.runOnce();
+        var updated = context.getContext(tenant, canonical).orders().getFirst();
+        assertThat(updated.id()).isEqualTo(order);
+        assertThat(updated.sourceVersion()).isEqualTo(2);
+        assertThat(updated.status()).isEqualTo(OrderStatus.PAID);
+        mvc.perform(post(ORDER_URL, tenant, source)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.fetched").value(0));
+        assertThat(orderCheckpoint()).isEqualTo(new ConnectorCheckpoint(tenant, source, ORDERS, "order-cursor-002", 3));
+        assertThat(checkpoint()).isEqualTo(new ConnectorCheckpoint(tenant, source, STREAM, "cursor-003", 1));
+        assertThat(eventIds()).containsExactly("CRM-EVT-101", "CRM-EVT-102", "CRM-EVT-103", "ORDER-EVT-101", "ORDER-EVT-102");
+    }
+
+    private static final String ORDER_CHANGE = """
+            {"changeId":"O1","eventType":"order.created","orderId":"ORD-1","customerId":"C1",
+             "amountMinor":100,"currency":"USD","status":"CREATED","sourceVersion":1}
+            """;
+
+    @Test
+    void rejectsEntireOrderPageWhenAnyChangeIsInvalid() throws Exception {
+        for (String invalid : List.of(ORDER_CHANGE.replace("100", "\"100\""), ORDER_CHANGE.replace("100", "-1"),
+                ORDER_CHANGE.replace("CREATED", "OPEN"), ORDER_CHANGE.replace("order.created", "customer.created"),
+                ORDER_CHANGE.replace("\"sourceVersion\":1", "\"sourceVersion\":0"),
+                ORDER_CHANGE.replace("\"currency\":\"USD\",", ""), ORDER_CHANGE.replace("O1", " "))) {
+            orderHandler = exchange -> MockCrmServer.respond(exchange, 200, page("bad", false, ORDER_CHANGE, invalid));
+            mvc.perform(post(ORDER_URL, tenant, source)).andExpect(status().isBadGateway());
+            assertThat(orderCheckpoint().revision()).isZero();
+            assertThat(eventIds()).isEmpty();
+        }
+    }
+
+    @Test
+    void replayIsIdempotentButCrossStreamEventIdCollisionRollsBackTheOrderPage() throws Exception {
+        sync().andExpect(status().isOk());
+        orderHandler = exchange -> MockCrmServer.respond(exchange, 200, page("paid", false, ORDER_CHANGE));
+        mvc.perform(post(ORDER_URL, tenant, source)).andExpect(status().isOk());
+        mvc.perform(post(ORDER_URL, tenant, source)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.duplicates").value(1)).andExpect(jsonPath("$.inserted").value(0));
+        var before = orderCheckpoint();
+        orderHandler = exchange -> MockCrmServer.respond(exchange, 200, page("collision", false,
+                ORDER_CHANGE.replace("O1", "O2"), ORDER_CHANGE.replace("O1", "CRM-EVT-101")));
+        mvc.perform(post(ORDER_URL, tenant, source)).andExpect(status().isConflict());
+        assertThat(orderCheckpoint()).isEqualTo(before);
+        assertThat(eventIds()).containsExactly("CRM-EVT-101", "CRM-EVT-102", "CRM-EVT-103", "O1");
+    }
+
+    private ConnectorCheckpoint orderCheckpoint() {
+        return checkpoints.findCheckpoint(tenant, source, ORDERS).orElseThrow();
     }
 
     @Test
@@ -312,6 +435,77 @@ class ConnectorSyncTests {
         @Autowired private TransactionTemplate transactions;
 
         @Test
+        void schedulesStreamsIndependentlyThroughOrderFailureRetryAndDisable() throws Exception {
+            String orderSchedule = ORDER_URL + "/schedule";
+            String config = "{\"enabled\":true,\"intervalSeconds\":15}";
+            mvc.perform(put(orderSchedule, tenant, source).contentType("application/json").content(config))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.streamName").value(ORDERS));
+            mvc.perform(get(orderSchedule, tenant, source)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.intervalSeconds").value(15));
+            runner.runOnce();
+            var firstOrder = orderCheckpoint();
+            assertThat(firstOrder.cursorValue()).isEqualTo("order-cursor-001");
+            assertThat(checkpoints.findCheckpoint(tenant, source, STREAM)).isEmpty();
+
+            orderHandler = exchange -> MockCrmServer.handle(exchange, "503");
+            makeDue();
+            putSchedule(tenant, source, "{\"enabled\":true,\"intervalSeconds\":30}").andExpect(status().isOk());
+            runner.runOnce();
+            var failed = jobs.find(tenant, source, ORDERS).orElseThrow();
+            assertThat(failed.consecutiveFailures()).isOne();
+            assertThat(failed.lastErrorCode()).isEqualTo("CRM_UNAVAILABLE");
+            assertThat(orderCheckpoint()).isEqualTo(firstOrder);
+            runner.runOnce();
+            assertThat(checkpoint().cursorValue()).isEqualTo("cursor-003");
+            assertThat(job().consecutiveFailures()).isZero();
+            assertThat(job().intervalSeconds()).isEqualTo(30);
+            assertThat(jobs.find(tenant, source, ORDERS)).contains(failed);
+
+            orderHandler = exchange -> MockCrmServer.handle(exchange, "normal");
+            jdbc.sql("UPDATE connector_sync_jobs SET next_run_at = now() WHERE source_id = ? AND stream_name = ?")
+                    .param(source).param(ORDERS).update();
+            runner.runOnce();
+            assertThat(orderCheckpoint().cursorValue()).isEqualTo("order-cursor-002");
+            assertThat(jobs.find(tenant, source, ORDERS).orElseThrow().consecutiveFailures()).isZero();
+            mvc.perform(put(orderSchedule, tenant, source).contentType("application/json")
+                    .content(config.replace("true", "false"))).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.enabled").value(false));
+            assertThat(job().enabled()).isTrue();
+            makeDue();
+            runner.runOnce();
+            assertThat(checkpoint().revision()).isEqualTo(2);
+            assertThat(orderCheckpoint().revision()).isEqualTo(2);
+            assertThat(jobs.claimNext()).isEmpty();
+        }
+
+        @Test
+        void concurrentStreamLeasesAreDistinctAndOnlyTheMatchingOwnerCanComplete() {
+            jobs.configure(tenant, source, "unregistered", true, 10);
+            assertThat(jobs.claimNext()).isEmpty();
+            schedule();
+            jobs.configure(tenant, source, ORDERS, true, 15);
+            makeDue();
+            var customers = jobs.claimNext().orElseThrow();
+            var orders = jobs.claimNext().orElseThrow();
+            assertThat(customers.streamName()).isEqualTo(STREAM);
+            assertThat(orders.streamName()).isEqualTo(ORDERS);
+            assertThat(jobs.claimNext()).isEmpty();
+            var orderPage = syncService.fetchPage(tenant, source, ORDERS);
+            assertThatThrownBy(() -> writer.complete(customers, orderPage)).isInstanceOf(StaleSyncLeaseException.class);
+            jdbc.sql("UPDATE connector_sync_jobs SET lease_until = now() - interval '1 second' WHERE source_id = ? AND stream_name = ?")
+                    .param(source).param(ORDERS).update();
+            var newOwner = jobs.claimNext().orElseThrow();
+            assertThat(newOwner.streamName()).isEqualTo(ORDERS);
+            assertThatThrownBy(() -> writer.complete(orders, orderPage)).isInstanceOf(StaleSyncLeaseException.class);
+            writer.complete(customers, syncService.fetchPage(tenant, source, STREAM));
+            syncService.synchronize(tenant, source, ORDERS);
+            assertThatThrownBy(() -> writer.complete(newOwner, orderPage)).isInstanceOf(StaleCheckpointException.class);
+            assertThat(checkpoint().revision()).isOne();
+            assertThat(orderCheckpoint().revision()).isOne();
+            assertThat(eventIds()).containsExactly("CRM-EVT-101", "CRM-EVT-102", "CRM-EVT-103", "ORDER-EVT-101");
+        }
+
+        @Test
         void managesOneScheduleWithoutExposingOrResettingItsLease() throws Exception {
             assertThat(application.getBeansOfType(ConnectorSyncScheduler.class)).isEmpty();
             mvc.perform(get(SCHEDULE, tenant, source)).andExpect(status().isNotFound());
@@ -333,7 +527,7 @@ class ConnectorSyncTests {
                     .andExpect(jsonPath("$.nextRunAt").isString());
             putSchedule(tenant, source, "{\"enabled\":false,\"intervalSeconds\":3600}")
                     .andExpect(status().isOk()).andExpect(jsonPath("$.enabled").value(false));
-            writer.complete(claim, syncService.fetchPage(tenant, source));
+            writer.complete(claim, syncService.fetchPage(tenant, source, STREAM));
             assertThat(job().enabled()).isFalse();
             assertThat(job().intervalSeconds()).isEqualTo(3600);
             assertThat(delaySeconds()).isEqualTo(3600);
@@ -487,7 +681,7 @@ class ConnectorSyncTests {
                         .flatMap(Optional::stream).toList();
                 assertThat(claims).hasSize(1);
                 var old = claims.getFirst();
-                var page = syncService.fetchPage(tenant, source);
+                var page = syncService.fetchPage(tenant, source, STREAM);
                 jdbc.sql("UPDATE connector_sync_jobs SET lease_until = now() - interval '1 second' WHERE source_id = ?")
                         .param(source).update();
                 assertThatThrownBy(() -> writer.complete(old, page)).isInstanceOf(StaleSyncLeaseException.class);
@@ -528,7 +722,7 @@ class ConnectorSyncTests {
             schedule();
             var claim = jobs.claimNext().orElseThrow();
             var before = job();
-            var pending = syncService.fetchPage(tenant, source);
+            var pending = syncService.fetchPage(tenant, source, STREAM);
             // Simulate the clock crossing the lease deadline between the two writes.
             jdbc.sql("""
                     CREATE FUNCTION expire_sync_lease() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -582,7 +776,7 @@ class ConnectorSyncTests {
                     assertThat(jdbc.sql("""
                             SELECT lease_token FROM connector_sync_jobs WHERE source_id = ? FOR UPDATE NOWAIT
                             """).param(source).query(UUID.class).single()).isNotNull();
-                    syncService.synchronize(tenant, source);
+                    syncService.synchronize(tenant, source, STREAM);
                 } finally {
                     release.countDown();
                 }
