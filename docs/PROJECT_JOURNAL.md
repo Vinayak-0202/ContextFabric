@@ -1,8 +1,8 @@
 # ContextFabric — Project Journal
 
-**Last updated:** 2026-12-21
+**Last updated:** 2026-12-22
 
-**Current milestone:** M7d multi-stream REST connector dispatch and independent schedules implemented and tested.
+**Current milestone:** M7e source-specific provider accounts and outbound credentials implemented and tested.
 
 This is the living project record. Keep it at `docs/PROJECT_JOURNAL.md` in the repository and update it in the same commit as each completed milestone. Keep mentorship instructions in `AGENTS.md`. Do not store credentials, tokens, real customer data, or personal information here.
 
@@ -445,3 +445,21 @@ Newman passed 16 requests and 16 assertions against the packaged application, st
 Interview questions: Why is a source not a stream? Why should cursor/schedule keys include stream_name? What happens if two streams reuse provider event ID? How do a registry and strategy pattern avoid duplicated scheduling pipelines? Why must provider-wide 429 limits be coordinated separately from per-stream retries?
 
 Next after M7d: source-specific provider account binding and safe reconciliation/recovery; then evidence-based identity resolution and golden records, security, operational hardening and deployment. Kafka/CDC only after demonstrated need; continue modular monolith.
+
+## Day 21 | M7e — Provider account and credential management
+
+| ID | Decision |
+| --- | --- |
+| D064 | V9 stores one immutable binding per tenant and source, with a globally unique provider/account pair. The source and connection commit together. Legacy jobs are paused and fenced, preserving their checkpoints. |
+| D065 | Operators grant accounts, credential references and streams in private configuration. Manual and scheduled runs verify the binding against the grant before obtaining a checkpoint. Only provider/stream combinations implemented and granted appear in discovery. |
+| D066 | The loopback mock checks an account selector and bearer token. The client resolves a token for each outbound request, uses fixed paths and disables redirects. Missing credentials, invalid grants and upstream access denial pause the affected job. Provider outages retain exponential backoff. |
+
+### Verification on 2026-12-22
+
+Maven verify passed 194 tests with no failures, errors or skips. The PostgreSQL migration test upgraded a V8 database with a leased job, preserving the old cursor at revision 7 and clearing its lease. The connector tests cover duplicate registration rollback, tenant and capability checks, redirects, missing or rejected credentials and independent recovery.
+
+Newman passed 27 requests and 27 assertions against the packaged app, standalone mock and disposable PostgreSQL 17 database. After tenant creation the app restarted with the new grants. External customer ID `CUS-101` projected as Alex Johnson and Sam Wilson in separate accounts. RetailCo alone received order `ORD-501` at version 2, PAID. All three jobs succeeded and were paused at the end. See the [lab guide](DAY21_PROVIDER_ACCOUNTS.md) and [Postman collection](../requests/day21-provider-accounts.postman_collection.json).
+
+Interview question — What could happen if a connector reuses its old cursor after switching provider accounts? How does changing a token behind a stable reference avoid that problem?
+
+Next steps include inbound caller authorization, managed credentials and safe reconciliation. The current outbound authentication applies only to the local mock.

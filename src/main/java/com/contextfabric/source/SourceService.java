@@ -4,25 +4,37 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 
+import com.contextfabric.connector.connection.SourceConnectionService;
 import com.contextfabric.tenant.TenantService;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class SourceService {
 
 	private final SourceRepository repository;
 	private final TenantService tenantService;
+	private final SourceConnectionService connections;
 
-	public SourceService(SourceRepository repository, TenantService tenantService) {
+	public SourceService(SourceRepository repository, TenantService tenantService, SourceConnectionService connections) {
 		this.repository = repository;
 		this.tenantService = tenantService;
+		this.connections = connections;
 	}
 
+	@Transactional
 	public SourceResponse register(String tenantId, RegisterSourceRequest request) {
 		Source source = new Source(UUID.randomUUID(), tenantId, request.name(), request.type(),
 				SourceStatus.REGISTERED);
-		return toResponse(repository.save(source));
+		if (request.connection() == null) {
+			return toResponse(repository.save(source));
+		}
+		tenantService.requireExistingTenant(tenantId);
+		var binding = connections.approve(source, request.connection());
+		repository.save(source);
+		connections.bind(binding);
+		return toResponse(source);
 	}
 
 	public SourceResponse get(String tenantId, UUID sourceId) {

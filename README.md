@@ -66,11 +66,11 @@ The suite covers tenant onboarding, source registration and lookup, tenant isola
 
 ## Pull customer and order changes
 
-Follow the [Day 20 multi-stream lab](docs/DAY20_MULTI_STREAM.md) with the [Postman collection](requests/day20-multi-stream.postman_collection.json) to poll customers and orders independently on one REST source. Discover streams with `GET /api/v1/tenants/{tenantId}/sources/{sourceId}/sync/streams`. Use `customer-changes` or `order-changes` in the manual and schedule URLs below. Each stream keeps its own cursor, interval, lease and retry history.
+**Before upgrading to V9**, stop all older application instances. Legacy jobs are paused and their checkpoints are preserved. Register new connected sources to pull changes. Existing sources still support direct event ingestion.
 
-Use the [manual CRM sync lab](docs/CRM_SYNC.md) and [Postman collection](requests/crm-sync.postman_collection.json) to fetch one changes page at a time. Register a REST source and call `POST /api/v1/tenants/{tenantId}/sources/{sourceId}/sync/customer-changes`. The checkpoint advances in the transaction that accepts the page. The existing worker projects those receipts asynchronously.
+Use the [Day 21 provider account guide](docs/DAY21_PROVIDER_ACCOUNTS.md) and [Postman collection](requests/day21-provider-accounts.postman_collection.json). Create both tenants, configure their grants using the [operator template](provider-accounts.example.properties), then register a REST source with its approved provider and account ID. Supply tokens to the app and mock through environment variables. Keep personal configuration in the ignored `.env.providers` file.
 
-For [automatic CRM synchronization](docs/CRM_SYNC.md#automatic-synchronization), enable the connector poller and configure each REST source through `PUT /api/v1/tenants/{tenantId}/sources/{sourceId}/sync/customer-changes/schedule`. GET on the same path returns the next run, last success and retry state. Follow the [Day 19 testing guide](docs/DAY19_SCHEDULER.md) with the [scheduler Postman collection](requests/day19-scheduler.postman_collection.json) to check automatic paging, provider failures, restart recovery and the 22 acceptance criteria.
+Under `/api/v1/tenants/{tenantId}/sources/{sourceId}`, use `GET /connection` to inspect a binding and `GET /sync/streams` to list authorized streams. Use `POST /sync/{streamName}` for a single page or `PUT /sync/{streamName}/schedule` to configure polling. GET on the schedule path shows the next run, last success and retry state. RetailCo supports customers and orders. ShopCo supports customers only.
 
 ## Receive signed webhooks
 

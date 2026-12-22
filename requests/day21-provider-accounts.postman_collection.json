@@ -1,0 +1,791 @@
+{
+  "info": {
+    "name": "ContextFabric | Day 21 · Provider accounts",
+    "description": "Run A once on a fresh lab database. Follow docs/DAY21_PROVIDER_ACCOUNTS.md to configure the two grants and restart. Send B and C, wait for successful polling, then run D. No credentials belong in Postman.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "providerBaseUrl",
+      "value": "http://127.0.0.1:8081",
+      "type": "string"
+    },
+    {
+      "key": "retailTenantId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "shopTenantId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "retailSourceId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "shopSourceId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "unboundSourceId",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "A | Create tenants, then configure the local grants",
+      "item": [
+        {
+          "name": "01. Create RetailCo",
+          "request": {
+            "method": "POST",
+            "url": "{{providerBaseUrl}}/api/v1/tenants",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"RetailCo\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Create RetailCo\", () => {",
+                  "    pm.response.to.have.status(201);",
+                  "    const b = pm.response.json();",
+                  "    pm.expect(b.id).to.be.a(\"string\").and.not.empty;",
+                  "    pm.collectionVariables.set(\"retailTenantId\", b.id);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "02. Create ShopCo",
+          "request": {
+            "method": "POST",
+            "url": "{{providerBaseUrl}}/api/v1/tenants",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"ShopCo\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Create ShopCo\", () => {",
+                  "    pm.response.to.have.status(201);",
+                  "    const b = pm.response.json();",
+                  "    pm.expect(b.id).to.be.a(\"string\").and.not.empty;",
+                  "    pm.collectionVariables.set(\"shopTenantId\", b.id);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "B | Bind and inspect accounts after restarting",
+      "item": [
+        {
+          "name": "03. Reject ShopCo binding to RetailCo",
+          "request": {
+            "method": "POST",
+            "url": "{{providerBaseUrl}}/api/v1/tenants/{{shopTenantId}}/sources",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Commerce\",\n  \"type\": \"REST\",\n  \"connection\": {\n    \"providerCode\": \"MOCK_CRM\",\n    \"accountId\": \"retail-001\"\n  }\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Reject ShopCo binding to RetailCo\", () => {",
+                  "    pm.response.to.have.status(403);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "04. Bind RetailCo",
+          "request": {
+            "method": "POST",
+            "url": "{{providerBaseUrl}}/api/v1/tenants/{{retailTenantId}}/sources",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Commerce\",\n  \"type\": \"REST\",\n  \"connection\": {\n    \"providerCode\": \"MOCK_CRM\",\n    \"accountId\": \"retail-001\"\n  }\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Bind RetailCo\", () => {",
+                  "    pm.response.to.have.status(201);",
+                  "    const b = pm.response.json();",
+                  "    pm.expect(b.id).to.be.a(\"string\").and.not.empty;",
+                  "    pm.collectionVariables.set(\"retailSourceId\", b.id);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "05. Bind ShopCo",
+          "request": {
+            "method": "POST",
+            "url": "{{providerBaseUrl}}/api/v1/tenants/{{shopTenantId}}/sources",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Commerce\",\n  \"type\": \"REST\",\n  \"connection\": {\n    \"providerCode\": \"MOCK_CRM\",\n    \"accountId\": \"shop-002\"\n  }\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Bind ShopCo\", () => {",
+                  "    pm.response.to.have.status(201);",
+                  "    const b = pm.response.json();",
+                  "    pm.expect(b.id).to.be.a(\"string\").and.not.empty;",
+                  "    pm.collectionVariables.set(\"shopSourceId\", b.id);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "06. Reject duplicate account",
+          "request": {
+            "method": "POST",
+            "url": "{{providerBaseUrl}}/api/v1/tenants/{{retailTenantId}}/sources",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Commerce\",\n  \"type\": \"REST\",\n  \"connection\": {\n    \"providerCode\": \"MOCK_CRM\",\n    \"accountId\": \"retail-001\"\n  }\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Reject duplicate account\", () => {",
+                  "    pm.response.to.have.status(409);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "07. Check retail connection",
+          "request": {
+            "method": "GET",
+            "url": "{{providerBaseUrl}}/api/v1/tenants/{{retailTenantId}}/sources/{{retailSourceId}}/connection"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Check retail connection\", () => {",
+                  "    pm.response.to.have.status(200);",
+                  "    const b = pm.response.json();",
+                  "    pm.expect(b).to.eql({sourceId:pm.collectionVariables.get(\"retailSourceId\"),providerCode:\"MOCK_CRM\",providerAccountId:\"retail-001\",supportedStreams:[\"customer-changes\",\"order-changes\"]});",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "08. Discover retail streams",
+          "request": {
+            "method": "GET",
+            "url": "{{providerBaseUrl}}/api/v1/tenants/{{retailTenantId}}/sources/{{retailSourceId}}/sync/streams"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Discover retail streams\", () => {",
+                  "    pm.response.to.have.status(200);",
+                  "    const b = pm.response.json();",
+                  "    pm.expect(b.supportedStreams).to.eql([\"customer-changes\",\"order-changes\"]);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "09. Check shop connection",
+          "request": {
+            "method": "GET",
+            "url": "{{providerBaseUrl}}/api/v1/tenants/{{shopTenantId}}/sources/{{shopSourceId}}/connection"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Check shop connection\", () => {",
+                  "    pm.response.to.have.status(200);",
+                  "    const b = pm.response.json();",
+                  "    pm.expect(b).to.eql({sourceId:pm.collectionVariables.get(\"shopSourceId\"),providerCode:\"MOCK_CRM\",providerAccountId:\"shop-002\",supportedStreams:[\"customer-changes\"]});",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "10. Discover shop streams",
+          "request": {
+            "method": "GET",
+            "url": "{{providerBaseUrl}}/api/v1/tenants/{{shopTenantId}}/sources/{{shopSourceId}}/sync/streams"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Discover shop streams\", () => {",
+                  "    pm.response.to.have.status(200);",
+                  "    const b = pm.response.json();",
+                  "    pm.expect(b.supportedStreams).to.eql([\"customer-changes\"]);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "11. Reject cross-tenant lookup",
+          "request": {
+            "method": "GET",
+            "url": "{{providerBaseUrl}}/api/v1/tenants/{{shopTenantId}}/sources/{{retailSourceId}}/connection"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Reject cross-tenant lookup\", () => {",
+                  "    pm.response.to.have.status(404);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "12. Register metadata only",
+          "request": {
+            "method": "POST",
+            "url": "{{providerBaseUrl}}/api/v1/tenants/{{retailTenantId}}/sources",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"REST\",\n  \"name\": \"Manual\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Register metadata only\", () => {",
+                  "    pm.response.to.have.status(201);",
+                  "    const b = pm.response.json();",
+                  "    pm.expect(b.id).to.be.a(\"string\").and.not.empty;",
+                  "    pm.collectionVariables.set(\"unboundSourceId\", b.id);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "13. Reject unbound sync",
+          "request": {
+            "method": "POST",
+            "url": "{{providerBaseUrl}}/api/v1/tenants/{{retailTenantId}}/sources/{{unboundSourceId}}/sync/customer-changes"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Reject unbound sync\", () => {",
+                  "    pm.response.to.have.status(409);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "14. Reject ShopCo order sync",
+          "request": {
+            "method": "POST",
+            "url": "{{providerBaseUrl}}/api/v1/tenants/{{shopTenantId}}/sources/{{shopSourceId}}/sync/order-changes"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Reject ShopCo order sync\", () => {",
+                  "    pm.response.to.have.status(400);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "15. Reject shop order-changes",
+          "request": {
+            "method": "PUT",
+            "url": "{{providerBaseUrl}}/api/v1/tenants/{{shopTenantId}}/sources/{{shopSourceId}}/sync/order-changes/schedule",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": true,\n  \"intervalSeconds\": 15\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Reject shop order-changes\", () => {",
+                  "    pm.response.to.have.status(400);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "C | Pull each feed and enable independent polling",
+      "item": [
+        {
+          "name": "16. Pull retail customer-changes",
+          "request": {
+            "method": "POST",
+            "url": "{{providerBaseUrl}}/api/v1/tenants/{{retailTenantId}}/sources/{{retailSourceId}}/sync/customer-changes"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Pull retail customer-changes\", () => {",
+                  "    pm.response.to.have.status(200);",
+                  "    const b = pm.response.json();",
+                  "    pm.expect(b).to.include({stream:\"customer-changes\", inserted:2,checkpointRevision:1});",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "17. Pull shop customer-changes",
+          "request": {
+            "method": "POST",
+            "url": "{{providerBaseUrl}}/api/v1/tenants/{{shopTenantId}}/sources/{{shopSourceId}}/sync/customer-changes"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Pull shop customer-changes\", () => {",
+                  "    pm.response.to.have.status(200);",
+                  "    const b = pm.response.json();",
+                  "    pm.expect(b).to.include({stream:\"customer-changes\", inserted:1,checkpointRevision:1});",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "18. Pull retail order-changes",
+          "request": {
+            "method": "POST",
+            "url": "{{providerBaseUrl}}/api/v1/tenants/{{retailTenantId}}/sources/{{retailSourceId}}/sync/order-changes"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Pull retail order-changes\", () => {",
+                  "    pm.response.to.have.status(200);",
+                  "    const b = pm.response.json();",
+                  "    pm.expect(b).to.include({stream:\"order-changes\", inserted:1,checkpointRevision:1});",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "19. Enable retail customer-changes",
+          "request": {
+            "method": "PUT",
+            "url": "{{providerBaseUrl}}/api/v1/tenants/{{retailTenantId}}/sources/{{retailSourceId}}/sync/customer-changes/schedule",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": true,\n  \"intervalSeconds\": 30\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Enable retail customer-changes\", () => {",
+                  "    pm.response.to.have.status(200);",
+                  "    const b = pm.response.json();",
+                  "    pm.expect(b.enabled).to.equal(true);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "20. Enable shop customer-changes",
+          "request": {
+            "method": "PUT",
+            "url": "{{providerBaseUrl}}/api/v1/tenants/{{shopTenantId}}/sources/{{shopSourceId}}/sync/customer-changes/schedule",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": true,\n  \"intervalSeconds\": 30\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Enable shop customer-changes\", () => {",
+                  "    pm.response.to.have.status(200);",
+                  "    const b = pm.response.json();",
+                  "    pm.expect(b.enabled).to.equal(true);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "21. Enable retail order-changes",
+          "request": {
+            "method": "PUT",
+            "url": "{{providerBaseUrl}}/api/v1/tenants/{{retailTenantId}}/sources/{{retailSourceId}}/sync/order-changes/schedule",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": true,\n  \"intervalSeconds\": 15\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Enable retail order-changes\", () => {",
+                  "    pm.response.to.have.status(200);",
+                  "    const b = pm.response.json();",
+                  "    pm.expect(b.enabled).to.equal(true);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "D | After all jobs succeed, inspect and pause",
+      "item": [
+        {
+          "name": "22. Verify retail customer-changes",
+          "request": {
+            "method": "GET",
+            "url": "{{providerBaseUrl}}/api/v1/tenants/{{retailTenantId}}/sources/{{retailSourceId}}/sync/customer-changes/schedule"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Verify retail customer-changes\", () => {",
+                  "    pm.response.to.have.status(200);",
+                  "    const b = pm.response.json();",
+                  "    pm.expect(b.lastSuccessAt).to.be.a(\"string\");",
+                  "    pm.expect(b.consecutiveFailures).to.equal(0);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "23. Verify shop customer-changes",
+          "request": {
+            "method": "GET",
+            "url": "{{providerBaseUrl}}/api/v1/tenants/{{shopTenantId}}/sources/{{shopSourceId}}/sync/customer-changes/schedule"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Verify shop customer-changes\", () => {",
+                  "    pm.response.to.have.status(200);",
+                  "    const b = pm.response.json();",
+                  "    pm.expect(b.lastSuccessAt).to.be.a(\"string\");",
+                  "    pm.expect(b.consecutiveFailures).to.equal(0);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "24. Verify retail order-changes",
+          "request": {
+            "method": "GET",
+            "url": "{{providerBaseUrl}}/api/v1/tenants/{{retailTenantId}}/sources/{{retailSourceId}}/sync/order-changes/schedule"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Verify retail order-changes\", () => {",
+                  "    pm.response.to.have.status(200);",
+                  "    const b = pm.response.json();",
+                  "    pm.expect(b.lastSuccessAt).to.be.a(\"string\");",
+                  "    pm.expect(b.consecutiveFailures).to.equal(0);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "25. Pause retail customer-changes",
+          "request": {
+            "method": "PUT",
+            "url": "{{providerBaseUrl}}/api/v1/tenants/{{retailTenantId}}/sources/{{retailSourceId}}/sync/customer-changes/schedule",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": false,\n  \"intervalSeconds\": 30\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Pause retail customer-changes\", () => {",
+                  "    pm.response.to.have.status(200);",
+                  "    const b = pm.response.json();",
+                  "    pm.expect(b.enabled).to.equal(false);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "26. Pause shop customer-changes",
+          "request": {
+            "method": "PUT",
+            "url": "{{providerBaseUrl}}/api/v1/tenants/{{shopTenantId}}/sources/{{shopSourceId}}/sync/customer-changes/schedule",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": false,\n  \"intervalSeconds\": 30\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Pause shop customer-changes\", () => {",
+                  "    pm.response.to.have.status(200);",
+                  "    const b = pm.response.json();",
+                  "    pm.expect(b.enabled).to.equal(false);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "27. Pause retail order-changes",
+          "request": {
+            "method": "PUT",
+            "url": "{{providerBaseUrl}}/api/v1/tenants/{{retailTenantId}}/sources/{{retailSourceId}}/sync/order-changes/schedule",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": false,\n  \"intervalSeconds\": 15\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Pause retail order-changes\", () => {",
+                  "    pm.response.to.have.status(200);",
+                  "    const b = pm.response.json();",
+                  "    pm.expect(b.enabled).to.equal(false);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

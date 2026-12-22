@@ -5,6 +5,7 @@ import java.net.InetSocketAddress;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.Callable;
@@ -35,8 +36,7 @@ import com.contextfabric.processing.EventWorker;
 import com.contextfabric.source.RegisterSourceRequest;
 import com.contextfabric.source.SourceService;
 import com.contextfabric.source.SourceType;
-import com.contextfabric.tenant.CreateTenantRequest;
-import com.contextfabric.tenant.TenantService;
+import com.jayway.jsonpath.JsonPath;
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterAll;
@@ -78,16 +78,24 @@ class ConnectorSyncTests {
 
     private static final String STREAM = "customer-changes";
     private static final String ORDERS = "order-changes";
-    private static final String SYNC = "/api/v1/tenants/{tenant}/sources/{source}/sync/";
+    private static final String SOURCES = "/api/v1/tenants/{tenant}/sources";
+    private static final String CONNECTION = SOURCES + "/{source}/connection";
+    private static final String SYNC = SOURCES + "/{source}/sync/";
     private static final String URL = SYNC + STREAM;
     private static final String ORDER_URL = SYNC + ORDERS;
+    private static final String RETAIL = UUID.randomUUID().toString();
+    private static final String SHOP = UUID.randomUUID().toString();
+    private static final Map<String, String> TOKENS = Map.of(
+            "retail-001", UUID.randomUUID().toString(),
+            "shop-002", UUID.randomUUID().toString(),
+            "other", UUID.randomUUID().toString());
+    private static volatile String retailToken;
     private static final HttpServer CRM = startCrm();
     private static volatile HttpHandler handler;
     private static volatile HttpHandler orderHandler;
 
     @Autowired private MockMvc mvc;
     @Autowired private JdbcClient jdbc;
-    @Autowired private TenantService tenants;
     @Autowired private SourceService sources;
     @Autowired private CheckpointRepository checkpoints;
     @Autowired private EventWorker worker;
@@ -101,8 +109,8 @@ class ConnectorSyncTests {
     private static HttpServer startCrm() {
         try {
             HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-            server.createContext(MockCrmServer.PATH, exchange -> handler.handle(exchange));
-            server.createContext(MockCrmServer.ORDER_PATH, exchange -> orderHandler.handle(exchange));
+            server.createContext(MockCrmServer.PATH, MockCrmServer.authenticated(TOKENS, exchange -> handler.handle(exchange)));
+            server.createContext(MockCrmServer.ORDER_PATH, MockCrmServer.authenticated(TOKENS, exchange -> orderHandler.handle(exchange)));
             server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
             server.start();
             return server;
@@ -114,12 +122,34 @@ class ConnectorSyncTests {
     @DynamicPropertySource
     static void configureCrm(DynamicPropertyRegistry properties) {
         properties.add("contextfabric.crm.base-url", () -> "http://127.0.0.1:" + CRM.getAddress().getPort() + "/mock-crm");
+        grant(properties, "retail-001", RETAIL, "test-retail", "customer-changes,order-changes");
+        grant(properties, "shop-002", SHOP, "test-shop", "customer-changes,future-stream");
+        grant(properties, "other", RETAIL, "test-other", "customer-changes");
+        properties.add("CF_PROVIDER_TOKEN_TEST_RETAIL", () -> retailToken);
+        properties.add("CF_PROVIDER_TOKEN_TEST_SHOP", () -> TOKENS.get("shop-002"));
+        properties.add("CF_PROVIDER_TOKEN_TEST_OTHER", () -> TOKENS.get("other"));
+    }
+
+    private static void grant(DynamicPropertyRegistry properties, String account, String tenant,
+                              String ref, String streams) {
+        String prefix = "contextfabric.mock-crm.accounts." + account + ".";
+        properties.add(prefix + "tenant-id", () -> tenant);
+        properties.add(prefix + "credential-ref", () -> ref);
+        properties.add(prefix + "streams", () -> streams);
+    }
+
+    private UUID registerRest(String account) {
+        return sources.register(tenant, new RegisterSourceRequest("CRM", SourceType.REST,
+                new RegisterSourceRequest.Connection("MOCK_CRM", account))).id();
     }
 
     @BeforeEach
     void setUp() {
-        tenant = tenants.create(new CreateTenantRequest("CRM test")).id();
-        source = sources.register(tenant, new RegisterSourceRequest("CRM", SourceType.REST)).id();
+        tenant = RETAIL;
+        retailToken = TOKENS.get("retail-001");
+        jdbc.sql("INSERT INTO tenants(id, name) VALUES (?, 'RetailCo'), (?, 'ShopCo')")
+                .param(RETAIL).param(SHOP).update();
+        source = registerRest("retail-001");
         handler = exchange -> MockCrmServer.handle(exchange, "normal");
         orderHandler = exchange -> MockCrmServer.handle(exchange, "normal");
     }
@@ -127,10 +157,10 @@ class ConnectorSyncTests {
     @AfterEach
     void cleanUp() {
         for (String table : List.of("connector_sync_jobs", "connector_checkpoints", "customer_identity_mappings", "canonical_customers",
-                "customers", "orders", "raw_events", "sources")) {
-            jdbc.sql("DELETE FROM " + table + " WHERE tenant_id = :tenant").param("tenant", tenant).update();
+                "customers", "orders", "raw_events", "source_connections", "sources")) {
+            jdbc.sql("DELETE FROM " + table + " WHERE tenant_id IN (?, ?)").param(RETAIL).param(SHOP).update();
         }
-        jdbc.sql("DELETE FROM tenants WHERE id = :tenant").param("tenant", tenant).update();
+        jdbc.sql("DELETE FROM tenants WHERE id IN (?, ?)").param(RETAIL).param(SHOP).update();
     }
 
     @AfterAll
@@ -139,15 +169,126 @@ class ConnectorSyncTests {
     }
 
     @Test
+    void bindsOnlyApprovedAccountsAndRollsBackTheSourceOnDuplicate() throws Exception {
+        int before = sources.list(tenant).size();
+        registerAccount(tenant, "retail-001").andExpect(status().isConflict());
+        registerAccount(tenant, "shop-002").andExpect(status().isForbidden());
+        registerAccount(SHOP, "retail-001").andExpect(status().isForbidden());
+        registerAccount(tenant, "unknown").andExpect(status().isForbidden());
+        assertThat(sources.list(tenant)).hasSize(before);
+        assertThat(sources.list(SHOP)).isEmpty();
+        mvc.perform(get(CONNECTION, SHOP, source)).andExpect(status().isNotFound());
+        mvc.perform(get(CONNECTION, tenant, UUID.randomUUID())).andExpect(status().isNotFound());
+        String body = mvc.perform(get(CONNECTION, tenant, source)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.sourceId").value(source.toString()))
+                .andExpect(jsonPath("$.providerCode").value("MOCK_CRM"))
+                .andExpect(jsonPath("$.providerAccountId").value("retail-001"))
+                .andExpect(jsonPath("$.supportedStreams.length()").value(2))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(body).doesNotContain("credentialRef", "test-retail", retailToken);
+        assertThat(jdbc.sql("SELECT credential_ref FROM source_connections WHERE tenant_id=? AND source_id=?")
+                .param(tenant).param(source).query(String.class).single()).isEqualTo("test-retail");
+    }
+
+    private ResultActions registerAccount(String owner, String account) throws Exception {
+        return mvc.perform(post(SOURCES, owner).contentType("application/json").content("""
+                {"name":"Commerce","type":"REST","connection":{"providerCode":"MOCK_CRM","accountId":"%s"}}
+                """.formatted(account)));
+    }
+
+    @Test
+    void rejectsCallerSuppliedConnectionSettingsAndNonRestBindings() throws Exception {
+        String request = """
+                {"name":"Commerce","type":"REST","connection":{"providerCode":"MOCK_CRM","accountId":"shop-002"}}
+                """;
+        for (var invalid : List.of(request.replace("REST", "WEBHOOK"),
+                request.replace("shop-002", "shop/002"),
+                request.replace("\"accountId\"", "\"apiToken\":\"untrusted\",\"accountId\""),
+                request.replace("\"accountId\"", "\"credentialRef\":\"test-retail\",\"accountId\""),
+                request.replace("\"accountId\"", "\"url\":\"http://localhost\",\"accountId\""),
+                request.replace("\"name\"", "\"baseUrl\":\"http://localhost\",\"name\""))) {
+            mvc.perform(post(SOURCES, SHOP).contentType("application/json").content(invalid))
+                    .andExpect(status().isBadRequest());
+        }
+        assertThat(sources.list(SHOP)).isEmpty();
+    }
+
+    @Test
+    void unboundRestSourceAllowsMetadataButRejectsAllConnectorOperations() throws Exception {
+        UUID unbound = sources.register(tenant, new RegisterSourceRequest("Manual", SourceType.REST)).id();
+        mvc.perform(get(SOURCES + "/{source}", tenant, unbound)).andExpect(status().isOk());
+        mvc.perform(get(CONNECTION, tenant, unbound)).andExpect(status().isConflict());
+        mvc.perform(get(SYNC + "streams", tenant, unbound)).andExpect(status().isConflict());
+        mvc.perform(post(URL, tenant, unbound)).andExpect(status().isConflict());
+        mvc.perform(get(URL + "/schedule", tenant, unbound)).andExpect(status().isConflict());
+        mvc.perform(put(URL + "/schedule", tenant, unbound).contentType("application/json")
+                .content("{\"enabled\":true,\"intervalSeconds\":30}")).andExpect(status().isConflict());
+        assertThat(checkpoints.findCheckpoint(tenant, unbound, STREAM)).isEmpty();
+    }
+
+    private UUID registerShop() throws Exception {
+        String response = registerAccount(SHOP, "shop-002").andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(response).doesNotContain("credentialRef", TOKENS.get("shop-002"));
+        return UUID.fromString(JsonPath.read(response, "$.id"));
+    }
+
+    @Test
+    void sameExternalIdsProduceDistinctCustomersAndAccountScopedCapabilities() throws Exception {
+        UUID shop = registerShop();
+        mvc.perform(get(SYNC + "streams", SHOP, shop)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.supportedStreams.length()").value(1))
+                .andExpect(jsonPath("$.supportedStreams[0]").value(STREAM));
+        AtomicInteger requests = new AtomicInteger();
+        orderHandler = exchange -> {
+            requests.incrementAndGet();
+            MockCrmServer.respond(exchange, 503, "{}");
+        };
+        mvc.perform(post(ORDER_URL, SHOP, shop)).andExpect(status().isBadRequest());
+        mvc.perform(put(ORDER_URL + "/schedule", SHOP, shop).contentType("application/json")
+                .content("{\"enabled\":true,\"intervalSeconds\":15}")).andExpect(status().isBadRequest());
+        assertThat(requests.get()).isZero();
+        assertThat(checkpoints.findCheckpoint(SHOP, shop, ORDERS)).isEmpty();
+        assertThat(jdbc.sql("SELECT count(*) FROM connector_sync_jobs WHERE source_id=?")
+                .param(shop).query(Long.class).single()).isZero();
+        sync().andExpect(status().isOk());
+        mvc.perform(post(URL, SHOP, shop)).andExpect(status().isOk()).andExpect(jsonPath("$.inserted").value(1));
+        for (int i = 0; i < 4; i++) {
+            worker.runOnce();
+        }
+        String sql = "SELECT name FROM customers WHERE tenant_id=? AND source_id=? AND external_customer_id='CUS-101'";
+        assertThat(jdbc.sql(sql).param(tenant).param(source).query(String.class).single()).isEqualTo("Alex Johnson");
+        assertThat(jdbc.sql(sql).param(SHOP).param(shop).query(String.class).single()).isEqualTo("Sam Wilson");
+        assertThat(checkpoints.findCheckpoint(SHOP, shop, STREAM).orElseThrow().cursorValue()).isEqualTo("shop-cursor-001");
+        assertThat(checkpoint().cursorValue()).isEqualTo("cursor-003");
+    }
+
+    @Test
+    void clientDoesNotFollowProviderRedirects() throws Exception {
+        AtomicInteger followed = new AtomicInteger();
+        handler = exchange -> {
+            exchange.getResponseHeaders().set("Location", MockCrmServer.ORDER_PATH);
+            MockCrmServer.respond(exchange, 302, "{}");
+        };
+        orderHandler = exchange -> {
+            followed.incrementAndGet();
+            MockCrmServer.respond(exchange, 200, page("bad", false));
+        };
+        sync().andExpect(status().isBadGateway());
+        assertThat(followed.get()).isZero();
+        assertInitialCheckpoint();
+    }
+
+    @Test
     void discoversOnlyRegisteredStreamsAndRejectsDuplicates() throws Exception {
         mvc.perform(get(SYNC + "streams", tenant, source)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.supportedStreams.length()").value(2))
                 .andExpect(jsonPath("$.supportedStreams[0]").value(STREAM))
                 .andExpect(jsonPath("$.supportedStreams[1]").value(ORDERS));
-        var customer = registry.resolve(STREAM);
+        var customer = registry.resolve("MOCK_CRM", STREAM);
         assertThatThrownBy(() -> new ConnectorStreamRegistry(List.of(customer, customer)))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining(STREAM);
-        assertThatThrownBy(() -> registry.supportedStreams().clear()).isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(() -> registry.registeredStreamNames().clear()).isInstanceOf(UnsupportedOperationException.class);
 
         UUID webhook = sources.register(tenant, new RegisterSourceRequest("Push", SourceType.WEBHOOK)).id();
         mvc.perform(get(SYNC + "streams", "another", source)).andExpect(status().isNotFound());
@@ -313,7 +454,7 @@ class ConnectorSyncTests {
                 .andExpect(jsonPath("$.duplicates").value(2));
         assertThat(eventIds()).containsExactly("E1", "E2");
         assertThat(checkpoints.getOrCreateCheckpoint(tenant, source, "orders").revision()).isZero();
-        UUID other = sources.register(tenant, new RegisterSourceRequest("Other", SourceType.REST)).id();
+        UUID other = registerRest("other");
         mvc.perform(post(URL, tenant, other)).andExpect(status().isOk()).andExpect(jsonPath("$.inserted").value(2));
         assertThat(checkpoints.findCheckpoint(tenant, other, STREAM).orElseThrow().revision()).isEqualTo(1);
         assertThat(checkpoint().revision()).isEqualTo(2);
@@ -433,6 +574,39 @@ class ConnectorSyncTests {
         @Autowired private ConnectorSyncService syncService;
         @Autowired private ApplicationContext application;
         @Autowired private TransactionTemplate transactions;
+
+        @ParameterizedTest
+        @ValueSource(strings = {"missing", "wrong-account", "forbidden", "revoked-grant"})
+        void accessFailurePausesOnlyItsOwnJobAndKeepsThePreviousCursor(String failure) throws Exception {
+            UUID shop = registerShop();
+            schedule();
+            runner.runOnce();
+            var previous = checkpoint();
+            var receipts = eventIds();
+            makeDue();
+            jobs.configure(SHOP, shop, STREAM, true, 30);
+            switch (failure) {
+                case "missing" -> retailToken = "";
+                case "wrong-account" -> retailToken = TOKENS.get("shop-002");
+                case "forbidden" -> handler = exchange -> MockCrmServer.respond(exchange, 403, "{}");
+                case "revoked-grant" -> jdbc.sql("UPDATE source_connections SET credential_ref='stale' WHERE source_id=?")
+                        .param(source).update();
+            }
+            runner.runOnce();
+            var failed = job();
+            assertThat(failed.enabled()).isFalse();
+            assertThat(failed.lastErrorCode()).isEqualTo(switch (failure) {
+                case "missing" -> "CREDENTIAL_UNAVAILABLE";
+                case "revoked-grant" -> "ACCOUNT_NOT_AUTHORIZED";
+                default -> "PROVIDER_AUTH_FAILED";
+            });
+            assertThat(failed.consecutiveFailures()).isOne();
+            assertThat(checkpoint()).isEqualTo(previous);
+            assertThat(eventIds()).isEqualTo(receipts);
+            handler = exchange -> MockCrmServer.handle(exchange, "normal");
+            runner.runOnce();
+            assertThat(jobs.find(SHOP, shop, STREAM).orElseThrow().lastSuccessAt()).isNotNull();
+        }
 
         @Test
         void schedulesStreamsIndependentlyThroughOrderFailureRetryAndDisable() throws Exception {
@@ -659,7 +833,7 @@ class ConnectorSyncTests {
             assertThat(job().lastErrorCode()).isEqualTo("EVENT_CONFLICT");
             assertThat(checkpoint()).isEqualTo(before);
             assertThat(eventIds()).containsExactly("E2");
-            UUID other = sources.register(tenant, new RegisterSourceRequest("Other", SourceType.REST)).id();
+            UUID other = registerRest("other");
             jobs.configure(tenant, other, STREAM, true, 60);
             runner.runOnce();
             assertThat(jobs.find(tenant, other, STREAM).orElseThrow().lastSuccessAt()).isNotNull();
@@ -699,7 +873,7 @@ class ConnectorSyncTests {
         @Test
         void skipsLockedJobAndClaimsAnotherDueSource() {
             schedule();
-            UUID other = sources.register(tenant, new RegisterSourceRequest("Other", SourceType.REST)).id();
+            UUID other = registerRest("other");
             jobs.configure(tenant, other, STREAM, true, 60);
             makeDue();
             try (var executor = Executors.newSingleThreadExecutor()) {

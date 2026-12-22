@@ -3,6 +3,7 @@ package com.contextfabric.connector;
 import java.util.List;
 import java.util.UUID;
 
+import com.contextfabric.connector.connection.SourceConnectionService;
 import com.contextfabric.connector.sync.StaleCheckpointException;
 import com.contextfabric.connector.sync.SyncResult;
 import com.contextfabric.ingestion.EventConflictException;
@@ -19,24 +20,38 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
-@RequestMapping("/api/v1/tenants/{tenantId}/sources/{sourceId}/sync")
+@RequestMapping("/api/v1/tenants/{tenantId}/sources/{sourceId}")
 public class ConnectorSyncController {
 
     private final ConnectorSyncService service;
+    private final SourceConnectionService connections;
 
-    public ConnectorSyncController(ConnectorSyncService service) {
+    public ConnectorSyncController(ConnectorSyncService service, SourceConnectionService connections) {
         this.service = service;
+        this.connections = connections;
+    }
+
+    public record ConnectionResponse(UUID sourceId, String providerCode, String providerAccountId,
+                                     List<String> supportedStreams) {}
+
+    @GetMapping("/connection")
+    public ConnectionResponse connection(@PathVariable @NotBlank @Size(max = 64) String tenantId,
+                                         @PathVariable UUID sourceId) {
+        var connection = connections.resolve(tenantId, sourceId);
+        var context = connection.context();
+        return new ConnectionResponse(sourceId, context.providerCode(), context.providerAccountId(),
+                connection.supportedStreams());
     }
 
     public record StreamsResponse(List<String> supportedStreams) {}
 
-    @GetMapping("/streams")
+    @GetMapping("/sync/streams")
     public StreamsResponse streams(@PathVariable @NotBlank @Size(max = 64) String tenantId,
                                    @PathVariable UUID sourceId) {
-        return new StreamsResponse(service.supportedStreams(tenantId, sourceId));
+        return new StreamsResponse(connections.resolve(tenantId, sourceId).supportedStreams());
     }
 
-    @PostMapping("/{streamName}")
+    @PostMapping("/sync/{streamName}")
     public SyncResult synchronize(@PathVariable @NotBlank @Size(max = 64) String tenantId,
                                   @PathVariable UUID sourceId, @PathVariable String streamName) {
         return service.synchronize(tenantId, sourceId, streamName);

@@ -1,6 +1,7 @@
 package com.contextfabric.connector.scheduling;
 
 import com.contextfabric.connector.ConnectorSyncService;
+import com.contextfabric.connector.connection.ConnectorAccessException;
 import com.contextfabric.connector.crm.CrmException;
 import com.contextfabric.connector.sync.StaleCheckpointException;
 import com.contextfabric.ingestion.EventConflictException;
@@ -40,7 +41,7 @@ public class ConnectorSyncJobRunner {
             writer.complete(claim, page);
         } catch (StaleSyncLeaseException failure) {
             LOG.warn("Lost sync lease for source {} stream {}", claim.sourceId(), claim.streamName());
-        } catch (CrmException | StaleCheckpointException | EventConflictException failure) {
+        } catch (ConnectorAccessException | CrmException | StaleCheckpointException | EventConflictException failure) {
             var decision = retries.decide(failure, claim.consecutiveFailures());
             if (!jobs.markFailed(claim, decision)) {
                 LOG.warn("Lost sync lease while recording failure for source {} stream {}",

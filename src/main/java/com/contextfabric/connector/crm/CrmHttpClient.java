@@ -12,6 +12,9 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
+import com.contextfabric.connector.connection.ConnectionContext;
+import com.contextfabric.connector.connection.ConnectorAccessException;
+import com.contextfabric.connector.credential.CredentialProvider;
 import jakarta.annotation.PreDestroy;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -24,12 +27,13 @@ import tools.jackson.databind.json.JsonMapper;
 public class CrmHttpClient {
 
     private final HttpClient client;
+    private final CredentialProvider credentials;
     private final JsonMapper json;
     private final String baseUrl;
     private final int pageSize;
     private final Duration requestTimeout;
 
-    public CrmHttpClient(JsonMapper json,
+    public CrmHttpClient(JsonMapper json, CredentialProvider credentials,
                          @Value("${contextfabric.crm.base-url}") String baseUrl,
                          @Value("${contextfabric.crm.page-size}") int pageSize,
                          @Value("${contextfabric.crm.connect-timeout}") Duration connectTimeout,
@@ -37,25 +41,33 @@ public class CrmHttpClient {
         if (pageSize < 1 || pageSize > 100 || requestTimeout.toMillis() < 1) {
             throw new IllegalArgumentException("CRM requires a page size of 1–100 and a positive request timeout");
         }
-        this.client = HttpClient.newBuilder().connectTimeout(connectTimeout).build();
+        if (!baseUrl.matches("http://127[.]0[.]0[.]1(:[0-9]{1,5})?/mock-crm/?")
+                || URI.create(baseUrl).getPort() > 65535 || URI.create(baseUrl).getPort() == 0) {
+            throw new IllegalArgumentException("MOCK_CRM requires the configured loopback mock-crm endpoint");
+        }
+        this.credentials = credentials;
+        this.client = HttpClient.newBuilder().connectTimeout(connectTimeout)
+                .followRedirects(HttpClient.Redirect.NEVER).build();
         this.json = json;
         this.baseUrl = baseUrl.replaceFirst("/+$", "");
         this.pageSize = pageSize;
         this.requestTimeout = requestTimeout;
     }
 
-    public CrmChangePage fetchCustomers(String cursor) {
-        return fetch("/customer-changes", cursor);
+    public CrmChangePage fetchCustomers(ConnectionContext connection, String cursor) {
+        return fetch(connection, "/customer-changes", cursor);
     }
 
-    public CrmChangePage fetchOrders(String cursor) {
-        return fetch("/order-changes", cursor);
+    public CrmChangePage fetchOrders(ConnectionContext connection, String cursor) {
+        return fetch(connection, "/order-changes", cursor);
     }
 
-    private CrmChangePage fetch(String path, String cursor) {
+    private CrmChangePage fetch(ConnectionContext connection, String path, String cursor) {
         String query = cursor == null ? "" : "cursor=" + URLEncoder.encode(cursor, StandardCharsets.UTF_8) + "&";
         HttpRequest request = HttpRequest.newBuilder(URI.create(baseUrl + path + "?" + query + "limit=" + pageSize))
                 .header("Accept", "application/json")
+                .header("X-Provider-Account", connection.providerAccountId())
+                .header("Authorization", "Bearer " + credentials.resolve(connection.credentialRef()))
                 .timeout(requestTimeout)
                 .GET()
                 .build();
@@ -70,6 +82,8 @@ public class CrmHttpClient {
                     throw CrmException.invalidPage();
                 }
             }
+            case 401, 403 -> throw new ConnectorAccessException(HttpStatus.BAD_GATEWAY, "PROVIDER_AUTH_FAILED",
+                    "Provider rejected account access");
             case 429 -> throw new CrmException(HttpStatus.TOO_MANY_REQUESTS, "CRM rate limit reached",
                     response.headers().firstValue("Retry-After").orElse(null));
             case 503 -> throw new CrmException(HttpStatus.SERVICE_UNAVAILABLE, "CRM is unavailable");

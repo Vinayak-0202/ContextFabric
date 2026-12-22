@@ -5,6 +5,7 @@ import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 
+import com.contextfabric.connector.connection.ConnectorAccessException;
 import com.contextfabric.connector.crm.CrmException;
 import com.contextfabric.connector.sync.StaleCheckpointException;
 import com.contextfabric.ingestion.EventConflictException;
@@ -23,6 +24,9 @@ public class ConnectorRetryPolicy {
     }
 
     public Decision decide(RuntimeException failure, int previousFailures) {
+        if (failure instanceof ConnectorAccessException access) {
+            return new Decision(access.errorCode(), 0, true, true);
+        }
         if (failure instanceof StaleCheckpointException) {
             return new Decision("STALE_CHECKPOINT", 1, false, false);
         }

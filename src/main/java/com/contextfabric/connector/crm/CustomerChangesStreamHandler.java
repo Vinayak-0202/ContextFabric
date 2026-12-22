@@ -1,5 +1,7 @@
 package com.contextfabric.connector.crm;
 
+import com.contextfabric.connector.connection.ConnectionContext;
+import com.contextfabric.connector.provider.ProviderAccountDirectory;
 import com.contextfabric.connector.stream.ConnectorStreamHandler;
 import com.contextfabric.connector.stream.FetchedPage;
 import org.springframework.stereotype.Component;
@@ -16,13 +18,18 @@ public class CustomerChangesStreamHandler implements ConnectorStreamHandler {
     }
 
     @Override
+    public String providerCode() {
+        return ProviderAccountDirectory.PROVIDER;
+    }
+
+    @Override
     public String streamName() {
         return "customer-changes";
     }
 
     @Override
-    public FetchedPage fetch(String cursor) {
-        var page = client.fetchCustomers(cursor);
+    public FetchedPage fetch(ConnectionContext connection, String cursor) {
+        var page = client.fetchCustomers(connection, cursor);
         var events = page.items().stream().map(CrmChange::fromJson).map(adapter::adapt).toList();
         return new FetchedPage(events, page.nextCursor(), page.hasMore());
     }

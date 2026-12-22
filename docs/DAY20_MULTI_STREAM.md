@@ -1,5 +1,7 @@
 # Day 20 · Two REST streams on one source
 
+> **V9 and later** — This historical lab used an unbound REST source. Follow the [Day 21 account setup](DAY21_PROVIDER_ACCOUNTS.md) and its Postman collection for the current app. The mock requires credentials and unbound sources return 409 on connector operations.
+
 One source represents one external system. Each stream tracks progress through one dataset. Use [the Day 20 Postman collection](../requests/day20-multi-stream.postman_collection.json) with the synthetic Commerce source. Existing customer-only schedules and cursors continue to work without a migration.
 
 ## 1. Start the lab

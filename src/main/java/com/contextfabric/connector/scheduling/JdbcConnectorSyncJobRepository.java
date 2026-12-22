@@ -80,7 +80,7 @@ public class JdbcConnectorSyncJobRepository implements ConnectorSyncJobRepositor
                 WHERE (j.tenant_id, j.source_id, j.stream_name) = (c.tenant_id, c.source_id, c.stream_name)
                 RETURNING j.tenant_id, j.source_id, j.stream_name, j.lease_token, j.consecutive_failures
                 """)
-                .param("streams", streams.supportedStreams()).param("token", UUID.randomUUID())
+                .param("streams", streams.registeredStreamNames()).param("token", UUID.randomUUID())
                 .query(ConnectorSyncClaim.class).optional();
     }
 

@@ -5,9 +5,11 @@ import java.net.InetSocketAddress;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Executors;
 
 import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
 
 /** Standalone synthetic provider. Launch with Java 21 in source-file mode. */
@@ -15,6 +17,11 @@ public class MockCrmServer {
 
     static final String PATH = "/mock-crm/customer-changes";
     static final String ORDER_PATH = "/mock-crm/order-changes";
+    private static final List<String> SHOP_CURSORS = List.of("shop-cursor-000", "shop-cursor-001");
+    private static final List<String> SHOP_CHANGES = List.of("""
+            {"changeId":"CRM-EVT-101","eventType":"customer.created","customerId":"CUS-101",
+             "name":"Sam Wilson","email":"sam.wilson@example.com","sourceVersion":1}
+            """);
     private static final List<String> ORDER_CURSORS = List.of("order-cursor-000", "order-cursor-001", "order-cursor-002");
     private static final List<String> ORDER_CHANGES = List.of(
             """
@@ -48,13 +55,43 @@ public class MockCrmServer {
         if (!modes.contains(mode) || !modes.contains(orderMode)) {
             throw new IllegalArgumentException("Choose normal, 429, 503, slow, invalid-json, or empty");
         }
+        String retailToken = System.getenv("CF_PROVIDER_TOKEN_MOCK_RETAIL_TOKEN");
+        String shopToken = System.getenv("CF_PROVIDER_TOKEN_MOCK_SHOP_TOKEN");
+        if (retailToken == null || retailToken.isBlank() || shopToken == null || shopToken.isBlank()
+                || retailToken.equals(shopToken)) {
+            throw new IllegalArgumentException("Set distinct provider tokens for RetailCo and ShopCo");
+        }
+        var tokens = Map.of("retail-001", retailToken, "shop-002", shopToken);
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
-        server.createContext(PATH, exchange -> handle(exchange, mode));
-        server.createContext(ORDER_PATH, exchange -> handle(exchange, orderMode));
+        server.createContext(PATH, authenticated(tokens, exchange -> handle(exchange, mode)));
+        server.createContext(ORDER_PATH, authenticated(tokens, exchange -> handle(exchange, orderMode)));
         server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
         server.start();
         System.out.println("Mock CRM (" + mode + ") at http://127.0.0.1:" + server.getAddress().getPort() + PATH);
         System.out.println("Orders (" + orderMode + ") at http://127.0.0.1:" + server.getAddress().getPort() + ORDER_PATH);
+    }
+
+    static HttpHandler authenticated(Map<String, String> tokens, HttpHandler delegate) {
+        return exchange -> {
+            var headers = exchange.getRequestHeaders();
+            String account = headers.getFirst("X-Provider-Account");
+            String token = account == null ? null : tokens.get(account);
+            if (token == null || headers.get("X-Provider-Account").size() != 1
+                    || !List.of("Bearer " + token).equals(headers.get("Authorization"))) {
+                respond(exchange, 401, "{}");
+                return;
+            }
+            String path = exchange.getRequestURI().getPath();
+            if (!PATH.equals(path) && !ORDER_PATH.equals(path)) {
+                respond(exchange, 404, "{}");
+                return;
+            }
+            if ("shop-002".equals(account) && ORDER_PATH.equals(path)) {
+                respond(exchange, 403, "{}");
+                return;
+            }
+            delegate.handle(exchange);
+        };
     }
 
     static void handle(HttpExchange exchange, String mode) throws IOException {
@@ -81,8 +118,9 @@ public class MockCrmServer {
 
     private static void sendPage(HttpExchange exchange, boolean empty) throws IOException {
         boolean orders = ORDER_PATH.equals(exchange.getRequestURI().getPath());
-        var cursors = orders ? ORDER_CURSORS : CURSORS;
-        var changes = orders ? ORDER_CHANGES : CHANGES;
+        boolean shop = "shop-002".equals(exchange.getRequestHeaders().getFirst("X-Provider-Account"));
+        var cursors = shop ? SHOP_CURSORS : orders ? ORDER_CURSORS : CURSORS;
+        var changes = shop ? SHOP_CHANGES : orders ? ORDER_CHANGES : CHANGES;
         int start = 0;
         int limit = 2;
         String query = exchange.getRequestURI().getRawQuery();

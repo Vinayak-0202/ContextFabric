@@ -1,5 +1,7 @@
 # Day 19 · Test durable CRM scheduling
 
+> **V9 and later** — This historical lab used an unbound REST source. Follow the [Day 21 account setup](DAY21_PROVIDER_ACCOUNTS.md) and its Postman collection for the current app. The mock requires credentials and unbound sources return 409 on connector operations.
+
 [Import the Postman collection](../requests/day19-scheduler.postman_collection.json) and follow the eight folders in order. The 38 requests cover setup, schedule management, automatic pulls, identity continuity and provider recovery. Use the PostgreSQL checks alongside Postman to see cursor progress. The [Testcontainers checks](#9-run-the-concurrency-and-regression-tests) exercise overlapping transactions, expired leases and rollback.
 
 ## 1. Start the local lab
