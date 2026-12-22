@@ -15,6 +15,8 @@ import java.util.concurrent.TimeoutException;
 import com.contextfabric.connector.connection.ConnectionContext;
 import com.contextfabric.connector.connection.ConnectorAccessException;
 import com.contextfabric.connector.credential.CredentialProvider;
+import com.contextfabric.connector.ratelimit.ProviderRateLimitException;
+import com.contextfabric.connector.ratelimit.ProviderRateLimiter;
 import jakarta.annotation.PreDestroy;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -28,12 +30,13 @@ public class CrmHttpClient {
 
     private final HttpClient client;
     private final CredentialProvider credentials;
+    private final ProviderRateLimiter rateLimiter;
     private final JsonMapper json;
     private final String baseUrl;
     private final int pageSize;
     private final Duration requestTimeout;
 
-    public CrmHttpClient(JsonMapper json, CredentialProvider credentials,
+    public CrmHttpClient(JsonMapper json, CredentialProvider credentials, ProviderRateLimiter rateLimiter,
                          @Value("${contextfabric.crm.base-url}") String baseUrl,
                          @Value("${contextfabric.crm.page-size}") int pageSize,
                          @Value("${contextfabric.crm.connect-timeout}") Duration connectTimeout,
@@ -46,6 +49,7 @@ public class CrmHttpClient {
             throw new IllegalArgumentException("MOCK_CRM requires the configured loopback mock-crm endpoint");
         }
         this.credentials = credentials;
+        this.rateLimiter = rateLimiter;
         this.client = HttpClient.newBuilder().connectTimeout(connectTimeout)
                 .followRedirects(HttpClient.Redirect.NEVER).build();
         this.json = json;
@@ -71,6 +75,10 @@ public class CrmHttpClient {
                 .timeout(requestTimeout)
                 .GET()
                 .build();
+        var permit = rateLimiter.acquire(connection);
+        if (!permit.allowed()) {
+            throw new ProviderRateLimitException(permit, false);
+        }
         HttpResponse<byte[]> response = send(request);
         switch (response.statusCode()) {
             case 200 -> {
@@ -84,8 +92,11 @@ public class CrmHttpClient {
             }
             case 401, 403 -> throw new ConnectorAccessException(HttpStatus.BAD_GATEWAY, "PROVIDER_AUTH_FAILED",
                     "Provider rejected account access");
-            case 429 -> throw new CrmException(HttpStatus.TOO_MANY_REQUESTS, "CRM rate limit reached",
-                    response.headers().firstValue("Retry-After").orElse(null));
+            case 429 -> {
+                String retryAfter = response.headers().firstValue("Retry-After").orElse(null);
+                var cooldown = rateLimiter.recordProviderLimit(connection, retryAfter);
+                throw new ProviderRateLimitException(cooldown, true);
+            }
             case 503 -> throw new CrmException(HttpStatus.SERVICE_UNAVAILABLE, "CRM is unavailable");
             default -> throw new CrmException(HttpStatus.BAD_GATEWAY, "Unexpected CRM response status");
         }

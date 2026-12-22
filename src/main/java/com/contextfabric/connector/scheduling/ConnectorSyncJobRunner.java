@@ -3,6 +3,7 @@ package com.contextfabric.connector.scheduling;
 import com.contextfabric.connector.ConnectorSyncService;
 import com.contextfabric.connector.connection.ConnectorAccessException;
 import com.contextfabric.connector.crm.CrmException;
+import com.contextfabric.connector.ratelimit.ProviderRateLimitException;
 import com.contextfabric.connector.sync.StaleCheckpointException;
 import com.contextfabric.ingestion.EventConflictException;
 import org.slf4j.Logger;
@@ -39,6 +40,10 @@ public class ConnectorSyncJobRunner {
         try {
             var page = sync.fetchPage(claim.tenantId(), claim.sourceId(), claim.streamName());
             writer.complete(claim, page);
+        } catch (ProviderRateLimitException limit) {
+            if (!jobs.defer(claim, limit.decision().eligibleAt(), limit.providerRejected())) {
+                LOG.warn("Lost sync lease while deferring source {} stream {}", claim.sourceId(), claim.streamName());
+            }
         } catch (StaleSyncLeaseException failure) {
             LOG.warn("Lost sync lease for source {} stream {}", claim.sourceId(), claim.streamName());
         } catch (ConnectorAccessException | CrmException | StaleCheckpointException | EventConflictException failure) {

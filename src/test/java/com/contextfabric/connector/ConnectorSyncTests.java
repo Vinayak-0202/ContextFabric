@@ -1,9 +1,11 @@
 package com.contextfabric.connector;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -18,6 +20,8 @@ import java.util.stream.Stream;
 import com.contextfabric.PostgresTestConfiguration;
 import com.contextfabric.connector.checkpoint.CheckpointRepository;
 import com.contextfabric.connector.checkpoint.ConnectorCheckpoint;
+import com.contextfabric.connector.connection.SourceConnectionRepository;
+import com.contextfabric.connector.ratelimit.ProviderRateLimiter;
 import com.contextfabric.connector.scheduling.ConnectorRetryPolicy;
 import com.contextfabric.connector.scheduling.ConnectorSyncClaim;
 import com.contextfabric.connector.scheduling.ConnectorSyncJob;
@@ -64,6 +68,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -102,6 +107,8 @@ class ConnectorSyncTests {
     @Autowired private IdentityService identities;
     @Autowired private ContextQueryService context;
     @Autowired private ConnectorStreamRegistry registry;
+    @Autowired private SourceConnectionRepository connections;
+    @Autowired private ProviderRateLimiter limiter;
 
     private String tenant;
     private UUID source;
@@ -157,7 +164,7 @@ class ConnectorSyncTests {
     @AfterEach
     void cleanUp() {
         for (String table : List.of("connector_sync_jobs", "connector_checkpoints", "customer_identity_mappings", "canonical_customers",
-                "customers", "orders", "raw_events", "source_connections", "sources")) {
+                "customers", "orders", "raw_events", "provider_rate_limits", "source_connections", "sources")) {
             jdbc.sql("DELETE FROM " + table + " WHERE tenant_id IN (?, ?)").param(RETAIL).param(SHOP).update();
         }
         jdbc.sql("DELETE FROM tenants WHERE id IN (?, ?)").param(RETAIL).param(SHOP).update();
@@ -166,6 +173,99 @@ class ConnectorSyncTests {
     @AfterAll
     static void stopCrm() {
         CRM.stop(0);
+    }
+
+    @Test
+    void twentyConcurrentAcquisitionsShareExactlyThreeTokens() throws Exception {
+        seedBucket(3);
+        var connection = connections.find(tenant, source).orElseThrow();
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var start = new CountDownLatch(1);
+            Callable<Boolean> acquire = () -> {
+                start.await();
+                return limiter.acquire(connection).allowed();
+            };
+            var attempts = Stream.generate(() -> pool.submit(acquire)).limit(20).toList();
+            start.countDown();
+            int granted = 0;
+            for (var attempt : attempts) {
+                if (attempt.get(15, TimeUnit.SECONDS)) {
+                    granted++;
+                }
+            }
+            assertThat(granted).isEqualTo(3);
+        }
+        assertThat(tokens()).isBetween(BigDecimal.ZERO, BigDecimal.ONE);
+    }
+
+    @Test
+    void providerCooldownIsDurableAcrossStreamsAndDoesNotBlockAnotherTenant() throws Exception {
+        UUID shop = registerShop();
+        handler = exchange -> {
+            exchange.getResponseHeaders().set("Retry-After", "120");
+            MockCrmServer.respond(exchange, 429, "{}");
+        };
+        var response = sync().andExpect(status().isTooManyRequests())
+                .andExpect(header().string("Retry-After", "120"))
+                .andExpect(jsonPath("$.title").value("Provider rate limit exceeded"))
+                .andExpect(jsonPath("$.status").value(429))
+                .andExpect(jsonPath("$.errorCode").value("ACCOUNT_RATE_LIMITED"))
+                .andExpect(jsonPath("$.retryAfterSeconds").value(120))
+                .andReturn().getResponse();
+        assertThat(response.getContentType()).startsWith("application/problem+json");
+        var connection = connections.find(tenant, source).orElseThrow();
+        var before = limiter.acquire(connection);
+        assertThat(before.allowed()).isFalse();
+        assertThat(limiter.recordProviderLimit(connection, "5").eligibleAt()).isEqualTo(before.eligibleAt());
+        assertThat(limiter.recordProviderLimit(connection, "300").eligibleAt()).isAfter(before.eligibleAt());
+        AtomicInteger calls = new AtomicInteger();
+        orderHandler = exchange -> {
+            calls.incrementAndGet();
+            MockCrmServer.respond(exchange, 503, "{}");
+        };
+        mvc.perform(post(ORDER_URL, tenant, source)).andExpect(status().isTooManyRequests());
+        assertThat(calls.get()).isZero();
+        assertThat(orderCheckpoint().revision()).isZero();
+        assertInitialCheckpoint();
+        handler = exchange -> MockCrmServer.handle(exchange, "normal");
+        mvc.perform(post(URL, SHOP, shop)).andExpect(status().isOk());
+    }
+
+    @Test
+    void credentialFailureCostsNothingAndHttpFailureConsumesTheCommittedPermit() throws Exception {
+        seedBucket(1);
+        retailToken = "";
+        sync().andExpect(status().isServiceUnavailable());
+        assertThat(tokens()).isEqualByComparingTo("1");
+        retailToken = TOKENS.get("retail-001");
+        AtomicInteger calls = new AtomicInteger();
+        handler = exchange -> {
+            // The provider must be able to lock the row before returning its HTTP response.
+            var balance = jdbc.sql("SELECT tokens FROM provider_rate_limits WHERE source_id = ? FOR UPDATE NOWAIT")
+                    .param(source).query(BigDecimal.class).single();
+            calls.incrementAndGet();
+            MockCrmServer.respond(exchange, balance.signum() == 0 ? 503 : 400, "{}");
+        };
+        sync().andExpect(status().isServiceUnavailable());
+        assertThat(tokens()).isEqualByComparingTo("0");
+        var response = sync().andExpect(status().isTooManyRequests()).andReturn().getResponse();
+        int retry = Integer.parseInt(response.getHeader("Retry-After"));
+        assertThat(retry).isBetween(1, 1000);
+        assertThat((Integer) JsonPath.read(response.getContentAsString(), "$.retryAfterSeconds")).isEqualTo(retry);
+        assertThat(calls.get()).isOne();
+        assertInitialCheckpoint();
+    }
+
+    private void seedBucket(int capacity) {
+        jdbc.sql("""
+                INSERT INTO provider_rate_limits (tenant_id, source_id, capacity, refill_per_second, tokens)
+                VALUES (?, ?, ?, 0.001, ?)
+                """).param(tenant).param(source).param(capacity).param(capacity).update();
+    }
+
+    private BigDecimal tokens() {
+        return jdbc.sql("SELECT tokens FROM provider_rate_limits WHERE source_id = ?")
+                .param(source).query(BigDecimal.class).single();
     }
 
     @Test
@@ -799,13 +899,62 @@ class ConnectorSyncTests {
         }
 
         @Test
+        void manualOrderConsumesTheLastTokenAndScheduledCustomerDefersWithoutFailure() throws Exception {
+            seedBucket(1);
+            mvc.perform(post(ORDER_URL, tenant, source)).andExpect(status().isOk());
+            var receipts = eventIds();
+            schedule();
+            runner.runOnce();
+            assertThat(job().lastErrorCode()).isEqualTo("ACCOUNT_RATE_LIMITED");
+            assertThat(job().consecutiveFailures()).isZero();
+            assertThat(delaySeconds()).isBetween(1, 1000);
+            assertThat(checkpoint().revision()).isZero();
+            assertThat(eventIds()).isEqualTo(receipts);
+            assertThat(jobs.claimNext()).isEmpty();
+            jdbc.sql("UPDATE provider_rate_limits SET last_refill_at = now() - interval '1 hour' WHERE source_id=?")
+                    .param(source).update();
+            makeDue();
+            runner.runOnce();
+            assertThat(checkpoint().revision()).isOne();
+            assertThat(job().lastErrorCode()).isNull();
+            mvc.perform(post(ORDER_URL, tenant, source)).andExpect(status().isTooManyRequests());
+            assertThat(orderCheckpoint().revision()).isOne();
+        }
+
+        @Test
+        void throttledAttemptCountsOnceAndLocalDeferralHonorsTheSameDeadline() {
+            schedule();
+            AtomicInteger calls = new AtomicInteger();
+            handler = exchange -> {
+                calls.incrementAndGet();
+                exchange.getResponseHeaders().set("Retry-After", "120");
+                MockCrmServer.respond(exchange, 429, "{}");
+            };
+            runner.runOnce();
+            var first = job();
+            assertThat(first.consecutiveFailures()).isOne();
+            assertThat(first.lastErrorCode()).isEqualTo("CRM_RATE_LIMITED");
+            makeDue();
+            runner.runOnce();
+            assertThat(job().lastErrorCode()).isEqualTo("ACCOUNT_RATE_LIMITED");
+            assertThat(job().consecutiveFailures()).isOne();
+            assertThat(job().nextRunAt()).isEqualTo(first.nextRunAt());
+            assertThat(calls.get()).isOne();
+            assertInitialCheckpoint();
+        }
+
+        @Test
         void honorsRateLimitAndTimeoutWithoutSavingAPage() {
+            seedBucket(5);
             schedule();
             handler = exchange -> MockCrmServer.handle(exchange, "slow");
             runner.runOnce();
             assertThat(job().lastErrorCode()).isEqualTo("CRM_TIMEOUT");
             assertThat(delaySeconds()).isEqualTo(5);
+            assertThat(tokens()).isEqualByComparingTo("4");
             for (String hint : List.of("missing", "bad", "123")) {
+                jdbc.sql("UPDATE provider_rate_limits SET blocked_until=now() - interval '1 second' WHERE source_id=?")
+                        .param(source).update();
                 makeDue();
                 handler = exchange -> {
                     if (!hint.equals("missing")) {
@@ -815,7 +964,11 @@ class ConnectorSyncTests {
                 };
                 runner.runOnce();
                 assertThat(job().lastErrorCode()).isEqualTo("CRM_RATE_LIMITED");
-                assertThat(delaySeconds()).isEqualTo(hint.equals("123") ? 123 : 60);
+                assertThat(jdbc.sql("""
+                        SELECT next_run_at = blocked_until FROM connector_sync_jobs
+                        JOIN provider_rate_limits USING (tenant_id, source_id) WHERE source_id=?
+                        """).param(source).query(Boolean.class).single()).isTrue();
+                assertThat(delaySeconds()).isBetween(1, hint.equals("123") ? 123 : 60);
             }
             assertInitialCheckpoint();
         }
@@ -863,6 +1016,7 @@ class ConnectorSyncTests {
                 assertThat(current.leaseToken()).isNotEqualTo(old.leaseToken());
                 assertThatThrownBy(() -> writer.complete(old, page)).isInstanceOf(StaleSyncLeaseException.class);
                 assertThat(jobs.markFailed(old, new ConnectorRetryPolicy.Decision("TEST", 5, true, true))).isFalse();
+                assertThat(jobs.defer(old, Instant.now().plusSeconds(600), false)).isFalse();
                 assertInitialCheckpoint();
                 writer.complete(current, page);
                 assertThat(checkpoint().revision()).isOne();

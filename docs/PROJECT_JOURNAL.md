@@ -2,7 +2,7 @@
 
 **Last updated:** 2026-12-22
 
-**Current milestone:** M7e source-specific provider accounts and outbound credentials implemented and tested.
+**Current milestone:** Day 22 distributed provider rate limiting and shared account quotas implemented and tested.
 
 This is the living project record. Keep it at `docs/PROJECT_JOURNAL.md` in the repository and update it in the same commit as each completed milestone. Keep mentorship instructions in `AGENTS.md`. Do not store credentials, tokens, real customer data, or personal information here.
 
@@ -463,3 +463,19 @@ Newman passed 27 requests and 27 assertions against the packaged app, standalone
 Interview question — What could happen if a connector reuses its old cursor after switching provider accounts? How does changing a token behind a stable reference avoid that problem?
 
 Next steps include inbound caller authorization, managed credentials and safe reconciliation. The current outbound authentication applies only to the local mock.
+
+## Day 22 | Distributed rate limiting and provider quotas
+
+| ID | Decision |
+| --- | --- |
+| D067 | V10 keys each bucket by tenant and source because V9 enforces a unique account binding. Customer and order streams share a quota, while checkpoints and leases remain stream-specific. New accounts start with 10 tokens and refill at 1 token per second by default. |
+| D068 | Acquire a permit after credential validation. Lock the row, read the database clock, preserve fractional tokens and commit before HTTP. A timeout still consumes a permit because the provider may have counted the attempt. |
+| D069 | An upstream 429 extends the persistent account cooldown. Local deferrals release the matching live lease and preserve the failure count. The next attempt must satisfy both the cooldown and the token deadline. |
+
+### Verification on 2026-12-22
+
+Maven verify passed all 211 tests, including 47 connector integration tests and 12 bucket and Retry-After tests. Twenty concurrent acquisitions against a three-token PostgreSQL bucket granted three permits. The HTTP test acquired the same quota row with NOWAIT while serving the request, confirming that the client released its lock before sending. See the [Day 22 lab](DAY22_PROVIDER_QUOTAS.md).
+
+The packaged app passed the 27 Day 21 Newman requests and assertions. With two JVMs sharing PostgreSQL 17, a three-token RetailCo bucket admitted three of 20 simultaneous customer and order requests. Seventeen returned 429, two completed with 200 and one returned 409 in a concurrent checkpoint race. ShopCo still succeeded. After both instances stopped, a fresh instance deferred RetailCo with the same receipt count and checkpoint revisions.
+
+Interview question — Why does adding a second application instance increase the effective quota of a per-process limiter? How does locking a shared bucket preserve the account limit while allowing other accounts to proceed?

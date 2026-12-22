@@ -1,5 +1,7 @@
 package com.contextfabric.connector.scheduling;
 
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -101,6 +103,21 @@ public class JdbcConnectorSyncJobRepository implements ConnectorSyncJobRepositor
                         (CASE WHEN :continuePaging THEN 1 ELSE interval_seconds END) * INTERVAL '1 second'
                 """ + OWNED, claim)
                 .param("continuePaging", continuePaging).update() == 1;
+    }
+
+    @Override
+    public boolean defer(ConnectorSyncClaim claim, Instant eligibleAt, boolean providerRejected) {
+        return owned("""
+                UPDATE connector_sync_jobs
+                SET lease_token = NULL, lease_until = NULL,
+                    next_run_at = GREATEST(next_run_at, :eligibleAt),
+                    consecutive_failures = consecutive_failures + :increment,
+                    last_error_code = :error, updated_at = statement_timestamp()
+                """ + OWNED, claim)
+                .param("eligibleAt", eligibleAt.atOffset(ZoneOffset.UTC))
+                .param("increment", providerRejected ? 1 : 0)
+                .param("error", providerRejected ? "CRM_RATE_LIMITED" : "ACCOUNT_RATE_LIMITED")
+                .update() == 1;
     }
 
     @Override

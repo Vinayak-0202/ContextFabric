@@ -1,5 +1,6 @@
 package com.contextfabric.connector.scheduling;
 
+import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -14,6 +15,8 @@ public interface ConnectorSyncJobRepository {
     boolean lockOwnedJob(ConnectorSyncClaim claim);
 
     boolean markSucceeded(ConnectorSyncClaim claim, boolean continuePaging);
+
+    boolean defer(ConnectorSyncClaim claim, Instant eligibleAt, boolean providerRejected);
 
     boolean markFailed(ConnectorSyncClaim claim, ConnectorRetryPolicy.Decision decision);
 }

@@ -66,6 +66,8 @@ The suite covers tenant onboarding, source registration and lookup, tenant isola
 
 ## Pull customer and order changes
 
+Manual and scheduled pulls share one PostgreSQL token bucket per provider account. See the [Day 22 quota lab](docs/DAY22_PROVIDER_QUOTAS.md) for rate settings, HTTP 429 responses and scheduler recovery.
+
 **Before upgrading to V9**, stop all older application instances. Legacy jobs are paused and their checkpoints are preserved. Register new connected sources to pull changes. Existing sources still support direct event ingestion.
 
 Use the [Day 21 provider account guide](docs/DAY21_PROVIDER_ACCOUNTS.md) and [Postman collection](requests/day21-provider-accounts.postman_collection.json). Create both tenants, configure their grants using the [operator template](provider-accounts.example.properties), then register a REST source with its approved provider and account ID. Supply tokens to the app and mock through environment variables. Keep personal configuration in the ignored `.env.providers` file.
