@@ -8,17 +8,18 @@ import com.contextfabric.source.SourceService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
-import tools.jackson.databind.JsonNode;
 
 @Service
 public class IngestionService {
 
     private final SourceService sourceService;
     private final RawEventRepository repository;
+    private final EventContentComparator content;
 
-    public IngestionService(SourceService sourceService, RawEventRepository repository) {
+    public IngestionService(SourceService sourceService, RawEventRepository repository, EventContentComparator content) {
         this.sourceService = sourceService;
         this.repository = repository;
+        this.content = content;
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -35,8 +36,7 @@ public class IngestionService {
         // A separate statement sees the winning row after a concurrent insert commits.
         RawEvent existing = repository.findByExternalIdentity(tenantId, sourceId, event.externalEventId())
                 .orElseThrow(() -> new IllegalStateException("Conflicting raw event was not found"));
-        if (!existing.eventType().equals(event.eventType())
-                || !existing.payload().equals(IngestionService::compareJsonValues, event.payload())) {
+        if (!content.equivalent(existing, request)) {
             throw new EventConflictException();
         }
         return new IngestionResult(existing.receipt(), false);
@@ -45,13 +45,5 @@ public class IngestionService {
     public EventReceipt get(String tenantId, UUID sourceId, UUID eventId) {
         sourceService.get(tenantId, sourceId);
         return repository.findById(tenantId, sourceId, eventId).orElseThrow(EventNotFoundException::new);
-    }
-
-    private static int compareJsonValues(JsonNode first, JsonNode second) {
-        // JSONB compares numbers by value across representations such as 1 and 1.0.
-        if (first.isNumber() && second.isNumber()) {
-            return first.decimalValue().compareTo(second.decimalValue());
-        }
-        return first.equals(second) ? 0 : 1;
     }
 }

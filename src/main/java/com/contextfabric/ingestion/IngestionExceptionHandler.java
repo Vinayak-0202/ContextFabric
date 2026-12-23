@@ -2,7 +2,6 @@ package com.contextfabric.ingestion;
 
 import java.sql.SQLException;
 
-import com.contextfabric.source.SourceNotFoundException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
@@ -17,8 +16,8 @@ public class IngestionExceptionHandler {
         return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, exception.getMessage());
     }
 
-    @ExceptionHandler({EventNotFoundException.class, SourceNotFoundException.class})
-    public ProblemDetail handleNotFound(RuntimeException exception) {
+    @ExceptionHandler(EventNotFoundException.class)
+    public ProblemDetail handleNotFound(EventNotFoundException exception) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, exception.getMessage());
     }
 

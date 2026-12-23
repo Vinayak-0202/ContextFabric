@@ -4,6 +4,8 @@ import java.io.StringWriter;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -76,21 +78,29 @@ public class JdbcRawEventRepository implements RawEventRepository {
 
     @Override
     public Optional<RawEvent> findByExternalIdentity(String tenantId, UUID sourceId, String externalEventId) {
+        return findByExternalIdentities(tenantId, sourceId, List.of(externalEventId)).stream().findFirst();
+    }
+
+    @Override
+    public List<RawEvent> findByExternalIdentities(String tenantId, UUID sourceId, Collection<String> externalEventIds) {
+        if (externalEventIds.isEmpty()) {
+            return List.of();
+        }
         return jdbcClient.sql("""
                 SELECT id, external_event_id, event_type, payload, status, received_at
                 FROM raw_events
-                WHERE tenant_id = :tenantId AND source_id = :sourceId AND external_event_id = :externalEventId
+                WHERE tenant_id = :tenantId AND source_id = :sourceId AND external_event_id IN (:eventIds)
                 """)
                 .param("tenantId", tenantId)
                 .param("sourceId", sourceId)
-                .param("externalEventId", externalEventId)
+                .param("eventIds", externalEventIds)
                 .query((row, rowNum) -> {
                     EventReceipt receipt = RECEIPT_MAPPER.mapRow(row, rowNum);
                     return new RawEvent(receipt.id(), tenantId, sourceId, receipt.externalEventId(),
                             receipt.eventType(), jsonMapper.readValue(row.getString("payload"), ObjectNode.class),
                             receipt.status(), receipt.receivedAt());
                 })
-                .optional();
+                .list();
     }
 
     @Override

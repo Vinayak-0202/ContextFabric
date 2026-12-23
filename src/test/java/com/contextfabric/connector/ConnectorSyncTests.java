@@ -43,6 +43,7 @@ import com.contextfabric.source.SourceType;
 import com.jayway.jsonpath.JsonPath;
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
+import com.zaxxer.hikari.HikariDataSource;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -59,6 +60,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.json.JsonCompareMode;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -68,6 +70,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -661,6 +664,243 @@ class ConnectorSyncTests {
         }
         assertThat(checkpoint().revision()).isOne();
         assertThat(eventIds()).containsExactly(checkpoint().cursorValue());
+    }
+
+    @Nested
+    class ReconciliationPreview {
+
+        private static final String PREVIEW = URL + "/reconciliation/preview";
+
+        @Autowired private HikariDataSource dataSource;
+
+        @Test
+        void detectsMissedChangeWithoutRepairingReceiptsCustomersOrCheckpoint() throws Exception {
+            String first = """
+                    {"changeId":"CRM-EVT-101","eventType":"customer.created","customerId":"CUS-101",
+                     "name":"Alex Johnson","email":"alex@example.com","sourceVersion":1}
+                    """;
+            String second = """
+                    {"changeId":"CRM-EVT-102","eventType":"customer.created","customerId":"CUS-102",
+                     "name":"Sam","email":"sam@example.com","sourceVersion":1}
+                    """;
+            handler = exchange -> MockCrmServer.respond(exchange, 200, page("cursor-002", true, first));
+            sync().andExpect(status().isOk()).andExpect(jsonPath("$.inserted").value(1));
+            worker.runOnce();
+            var before = checkpoint();
+            String receipt = storedEvent();
+            String customer = storedCustomer();
+
+            AtomicInteger requests = new AtomicInteger();
+            handler = exchange -> {
+                requests.incrementAndGet();
+                if ("limit=3".equals(exchange.getRequestURI().getRawQuery())) {
+                    MockCrmServer.respond(exchange, 200, page("cursor-002", true, first, second));
+                } else {
+                    MockCrmServer.respond(exchange, 400, "{}");
+                }
+            };
+            for (int attempt = 1; attempt <= 2; attempt++) {
+                preview().andExpect(status().isOk()).andExpect(content().json("""
+                        {"streamName":"customer-changes","status":"COMPLETED","mode":"PREVIEW",
+                         "checkpointRevision":1,"checked":2,"matched":1,"missing":1,"conflicts":0,
+                         "discrepancies":[{"externalEventId":"CRM-EVT-102","type":"MISSING"}]}
+                        """, JsonCompareMode.STRICT));
+                assertThat(requests.get()).isEqualTo(attempt);
+                assertThat(checkpoint()).isEqualTo(before);
+                assertThat(storedEvent()).isEqualTo(receipt);
+                assertThat(storedCustomer()).isEqualTo(customer);
+            }
+        }
+
+        @ParameterizedTest
+        @CsvSource({"normal,3", "empty,0"})
+        void identicalHistoryHasNoDiscrepancies(String mode, int count) throws Exception {
+            handler = exchange -> MockCrmServer.handle(exchange, mode);
+            sync().andExpect(status().isOk());
+            preview().andExpect(status().isOk())
+                    .andExpect(jsonPath("$.status").value("COMPLETED"))
+                    .andExpect(jsonPath("$.checked").value(count))
+                    .andExpect(jsonPath("$.matched").value(count))
+                    .andExpect(jsonPath("$.missing").value(0))
+                    .andExpect(jsonPath("$.conflicts").value(0))
+                    .andExpect(jsonPath("$.discrepancies").isEmpty());
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"payload", "eventType"})
+        void classifiesContentDifferencesWithoutOverwritingTheOriginal(String difference) throws Exception {
+            String original = change("E1", "C1", 1);
+            handler = exchange -> MockCrmServer.respond(exchange, 200, page("a", false, original));
+            sync().andExpect(status().isOk());
+            String before = storedEvent();
+            String altered = difference.equals("payload") ? original.replace("Alex", "Sam")
+                    : original.replace("customer.created", "customer.updated");
+            handler = exchange -> MockCrmServer.respond(exchange, 200, page("a", false, altered));
+            preview().andExpect(status().isOk()).andExpect(content().json("""
+                    {"streamName":"customer-changes","status":"COMPLETED","mode":"PREVIEW",
+                     "checkpointRevision":1,"checked":1,"matched":0,"missing":0,"conflicts":1,
+                     "discrepancies":[{"externalEventId":"E1","type":"CONFLICT"}]}
+                    """, JsonCompareMode.STRICT));
+            assertThat(storedEvent()).isEqualTo(before);
+        }
+
+        @Test
+        void decimalReceiptAndIntegerChangeMatchInBothSyncAndPreview() throws Exception {
+            mvc.perform(post(SOURCES + "/{source}/events", tenant, source).contentType("application/json")
+                    .content("""
+                            {"externalEventId":"E1","eventType":"customer.created","payload":{
+                             "name":"Alex","sourceVersion":1.0,"customerId":"C1","email":"v1@example.com"}}
+                            """)).andExpect(status().isCreated());
+            handler = exchange -> MockCrmServer.respond(exchange, 200, page("a", false, change("E1", "C1", 1)));
+            sync().andExpect(status().isOk()).andExpect(jsonPath("$.duplicates").value(1));
+            preview().andExpect(status().isOk()).andExpect(jsonPath("$.matched").value(1))
+                    .andExpect(jsonPath("$.discrepancies").isEmpty());
+        }
+
+        @Test
+        void ignoresIdentitiesInAnotherTenantAndAnotherSourceOfThisTenant() throws Exception {
+            UUID shop = registerShop();
+            UUID other = registerRest("other");
+            handler = exchange -> MockCrmServer.respond(exchange, 200, page("a", false));
+            sync().andExpect(status().isOk());
+            String second = change("E2", "C2", 1);
+            String first = change("E1", "C1", 1);
+            handler = exchange -> MockCrmServer.respond(exchange, 200, page("a", false, second));
+            mvc.perform(post(URL, SHOP, shop)).andExpect(status().isOk());
+            handler = exchange -> MockCrmServer.respond(exchange, 200, page("a", false, first));
+            mvc.perform(post(URL, tenant, other)).andExpect(status().isOk());
+
+            handler = exchange -> MockCrmServer.respond(exchange, 200, page("a", false, second, first));
+            preview().andExpect(status().isOk()).andExpect(jsonPath("$.missing").value(2))
+                    .andExpect(jsonPath("$.discrepancies[0].externalEventId").value("E2"))
+                    .andExpect(jsonPath("$.discrepancies[1].externalEventId").value("E1"));
+            assertThat(eventIds()).isEmpty();
+        }
+
+        @Test
+        void rejectsMissingCheckpointWrongTenantAndUnsupportedStreamsBeforeSpendingQuota() throws Exception {
+            AtomicInteger calls = new AtomicInteger();
+            handler = orderHandler = exchange -> {
+                calls.incrementAndGet();
+                MockCrmServer.respond(exchange, 503, "{}");
+            };
+            preview().andExpect(status().isConflict());
+            mvc.perform(post(PREVIEW, SHOP, source)).andExpect(status().isNotFound());
+            for (String stream : List.of(ORDERS, "ticket-changes")) {
+                mvc.perform(post(SYNC + stream + "/reconciliation/preview", tenant, source))
+                        .andExpect(status().isBadRequest());
+                assertThat(checkpoints.findCheckpoint(tenant, source, stream)).isEmpty();
+            }
+            assertThat(checkpoints.findCheckpoint(tenant, source, STREAM)).isEmpty();
+            assertThat(jdbc.sql("SELECT count(*) FROM provider_rate_limits WHERE source_id = ?")
+                    .param(source).query(Long.class).single()).isZero();
+            assertThat(calls.get()).isZero();
+        }
+
+        @Test
+        void differentOpaqueBoundarySuppressesAllClaims() throws Exception {
+            handler = exchange -> MockCrmServer.respond(exchange, 200, page("opaque +&/A", false));
+            sync().andExpect(status().isOk());
+            handler = exchange -> MockCrmServer.respond(exchange, 200, page("opaque +&/a", false, change("E1", "C1", 1)));
+            assertSkipped(preview(), "INCONCLUSIVE");
+        }
+
+        @Test
+        void emptySyncDuringHistoricalFetchInvalidatesPreviewEvenWithSameCursor() throws Exception {
+            sync().andExpect(status().isOk());
+            var before = checkpoint();
+            var fetching = new CountDownLatch(1);
+            var release = new CountDownLatch(1);
+            handler = exchange -> {
+                if ("limit=3".equals(exchange.getRequestURI().getRawQuery())) {
+                    fetching.countDown();
+                    try {
+                        release.await(5, TimeUnit.SECONDS);
+                    } catch (InterruptedException failure) {
+                        Thread.currentThread().interrupt();
+                        exchange.close();
+                        return;
+                    }
+                }
+                MockCrmServer.handle(exchange, "normal");
+            };
+            try (var pool = Executors.newSingleThreadExecutor()) {
+                var pending = pool.submit(this::preview);
+                try {
+                    assertThat(fetching.await(5, TimeUnit.SECONDS)).isTrue();
+                    assertThat(dataSource.getHikariPoolMXBean().getActiveConnections()).isZero();
+                    sync().andExpect(status().isOk()).andExpect(jsonPath("$.fetched").value(0));
+                } finally {
+                    release.countDown();
+                }
+                assertSkipped(pending.get(5, TimeUnit.SECONDS), "STALE_PREVIEW");
+            }
+            assertThat(checkpoint().cursorValue()).isEqualTo(before.cursorValue());
+            assertThat(checkpoint().revision()).isEqualTo(2);
+        }
+
+        @Test
+        void lastPermitSpentBySyncRejectsPreviewLocally() throws Exception {
+            seedBucket(1);
+            sync().andExpect(status().isOk());
+            AtomicInteger calls = new AtomicInteger();
+            handler = exchange -> {
+                calls.incrementAndGet();
+                MockCrmServer.respond(exchange, 503, "{}");
+            };
+            preview().andExpect(status().isTooManyRequests())
+                    .andExpect(header().exists("Retry-After"))
+                    .andExpect(jsonPath("$.errorCode").value("ACCOUNT_RATE_LIMITED"));
+            assertThat(calls.get()).isZero();
+        }
+
+        @Test
+        void providerThrottlingOfPreviewDefersNormalSync() throws Exception {
+            sync().andExpect(status().isOk());
+            var before = checkpoint();
+            AtomicInteger calls = new AtomicInteger();
+            handler = exchange -> {
+                calls.incrementAndGet();
+                exchange.getResponseHeaders().set("Retry-After", "120");
+                MockCrmServer.respond(exchange, 429, "{}");
+            };
+            preview().andExpect(status().isTooManyRequests())
+                    .andExpect(header().string("Retry-After", "120"))
+                    .andExpect(jsonPath("$.retryAfterSeconds").value(120));
+            sync().andExpect(status().isTooManyRequests());
+            assertThat(calls.get()).isOne();
+            assertThat(checkpoint()).isEqualTo(before);
+        }
+
+        @Test
+        void rejectsMalformedInvalidAndDuplicateChangesEvenAtADifferentBoundary() throws Exception {
+            sync().andExpect(status().isOk());
+            var before = checkpoint();
+            String valid = change("E1", "C1", 1);
+            for (String invalid : List.of("{", page("other", false, valid, change("E2", "C2", 0)),
+                    page("other", false, valid, valid), page(before.cursorValue(), false, valid, change("E1", "C2", 1)))) {
+                handler = exchange -> MockCrmServer.respond(exchange, 200, invalid);
+                preview().andExpect(status().isBadGateway()).andExpect(jsonPath("$.discrepancies").doesNotExist());
+            }
+            assertThat(checkpoint()).isEqualTo(before);
+        }
+
+        private void assertSkipped(ResultActions result, String expectedStatus) throws Exception {
+            result.andExpect(status().isOk()).andExpect(content().json("""
+                    {"streamName":"customer-changes","status":"%s","mode":"PREVIEW",
+                     "checkpointRevision":1,"checked":0,"matched":0,"missing":0,"conflicts":0,
+                     "discrepancies":[]}
+                    """.formatted(expectedStatus), JsonCompareMode.STRICT));
+        }
+
+        private String storedCustomer() {
+            return jdbc.sql("SELECT row_to_json(c)::text FROM customers c WHERE tenant_id = ?")
+                    .param(tenant).query(String.class).single();
+        }
+
+        private ResultActions preview() throws Exception {
+            return mvc.perform(post(PREVIEW, tenant, source));
+        }
     }
 
     @Nested

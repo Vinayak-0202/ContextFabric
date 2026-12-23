@@ -113,3 +113,15 @@ Review the source registration feature below, then practice tracing a request th
 2. Sketch the rows produced by joining two orders and three tickets in one query. Explain how separate queries and Repeatable Read work together here.
 3. Trace what happens if the lease expires after the projection write but before completion. Which write is rolled back, and how can the next worker resume?
 4. Add a contract case for a 301-character ticket subject in `UnifiedCustomerContextTests` and show that its receipt reaches `RETRY_WAIT`.
+
+## 2026-12-23 — M8a reconciliation preview
+
+- Built the [Day 23 lab](../docs/DAY23_RECONCILIATION.md) around an omitted CRM change. Repeating the preview returns the same missing ID without altering business data. Every outbound attempt still uses provider quota.
+- Reused ingestion's event type and JSON comparison rules. Batch lookup uses the tenant, source and external ID index. Matching uses one in-memory lookup per provider event.
+- Verified both commit timings against PostgreSQL 17. An empty poll during HTTP invalidates the captured revision. A later commit between the checkpoint and receipt reads stays outside the reader's snapshot.
+
+### Practice and interview questions
+
+1. Run `ReconciliationReaderTests`. Predict what would change under Read Committed, try that isolation level locally, then restore Repeatable Read and explain the two outcomes.
+2. Add a test with one match, one missing event and one conflict on the same page. Check that `checked = matched + missing + conflicts` and discrepancies retain provider order.
+3. Why could a report with zero discrepancies still leave a customer projection out of date? Trace the path from a committed receipt to the event worker.

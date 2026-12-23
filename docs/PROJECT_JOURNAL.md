@@ -1,8 +1,8 @@
 # ContextFabric — Project Journal
 
-**Last updated:** 2026-12-22
+**Last updated:** 2026-12-23
 
-**Current milestone:** Day 22 distributed provider rate limiting and shared account quotas implemented and tested.
+**Current milestone** — Day 23 (M8a) one-page customer reconciliation preview implemented and tested. Recovery writes remain a later milestone.
 
 This is the living project record. Keep it at `docs/PROJECT_JOURNAL.md` in the repository and update it in the same commit as each completed milestone. Keep mentorship instructions in `AGENTS.md`. Do not store credentials, tokens, real customer data, or personal information here.
 
@@ -479,3 +479,19 @@ Maven verify passed all 211 tests, including 47 connector integration tests and 
 The packaged app passed the 27 Day 21 Newman requests and assertions. With two JVMs sharing PostgreSQL 17, a three-token RetailCo bucket admitted three of 20 simultaneous customer and order requests. Seventeen returned 429, two completed with 200 and one returned 409 in a concurrent checkpoint race. ShopCo still succeeded. After both instances stopped, a fresh instance deferred RetailCo with the same receipt count and checkpoint revisions.
 
 Interview question — Why does adding a second application instance increase the effective quota of a per-process limiter? How does locking a shared bucket preserve the account limit while allowing other accounts to proceed?
+
+## Day 23 | M8a customer reconciliation preview
+
+| ID | Decision |
+| --- | --- |
+| D070 | Replay one MOCK_CRM customer page from the beginning using the existing account, stream handler, validation and quota. A missing checkpoint returns 409 without creating one. Keep receipts, projections, checkpoints and schedules unchanged. |
+| D071 | After HTTP, reread the checkpoint and load matching receipts in one read-only Repeatable Read transaction. A changed checkpoint returns `STALE_PREVIEW`. An unequal page boundary returns `INCONCLUSIVE`. Both suppress all comparisons. |
+| D072 | Reject duplicate provider IDs. Batch by tenant, source and external IDs using the existing unique index. Share event type and JSON equivalence rules with ingestion. Show only identifiers and classifications for discrepancies. |
+
+### Verification on 2026-12-23
+
+Maven verify passed all 225 tests with zero failures, errors or skips. The 14 new PostgreSQL 17 integration cases include 13 preview API cases and one test of a concurrent commit between queries. The connection pool had zero active connections while the preview waited for the mock CRM.
+
+The [Day 23 lab](DAY23_RECONCILIATION.md) covers the missed-event scenario, operator responses and the recovery boundary. Two previews detected the same omitted event while preserving the checkpoint, full receipt and projected customer. An empty sync during HTTP invalidated the preview even with an unchanged cursor. A separate commit between the two snapshot reads became visible only on the next comparison.
+
+Interview question — How would you extend this to multiple pages if the provider changes history during a scan? Identify what must be stable before declaring an event missing.

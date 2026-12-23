@@ -9,6 +9,8 @@ import org.springframework.stereotype.Component;
 @Component
 public class CustomerChangesStreamHandler implements ConnectorStreamHandler {
 
+    public static final String STREAM_NAME = "customer-changes";
+
     private final CrmHttpClient client;
     private final CrmEventAdapter adapter;
 
@@ -24,7 +26,7 @@ public class CustomerChangesStreamHandler implements ConnectorStreamHandler {
 
     @Override
     public String streamName() {
-        return "customer-changes";
+        return STREAM_NAME;
     }
 
     @Override

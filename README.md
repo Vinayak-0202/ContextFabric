@@ -66,13 +66,17 @@ The suite covers tenant onboarding, source registration and lookup, tenant isola
 
 ## Pull customer and order changes
 
-Manual and scheduled pulls share one PostgreSQL token bucket per provider account. See the [Day 22 quota lab](docs/DAY22_PROVIDER_QUOTAS.md) for rate settings, HTTP 429 responses and scheduler recovery.
+Manual pulls, scheduled pulls and reconciliation previews share one PostgreSQL token bucket per provider account. See the [Day 22 quota lab](docs/DAY22_PROVIDER_QUOTAS.md) for rate settings, HTTP 429 responses and scheduler recovery.
 
 **Before upgrading to V9**, stop all older application instances. Legacy jobs are paused and their checkpoints are preserved. Register new connected sources to pull changes. Existing sources still support direct event ingestion.
 
 Use the [Day 21 provider account guide](docs/DAY21_PROVIDER_ACCOUNTS.md) and [Postman collection](requests/day21-provider-accounts.postman_collection.json). Create both tenants, configure their grants using the [operator template](provider-accounts.example.properties), then register a REST source with its approved provider and account ID. Supply tokens to the app and mock through environment variables. Keep personal configuration in the ignored `.env.providers` file.
 
 Under `/api/v1/tenants/{tenantId}/sources/{sourceId}`, use `GET /connection` to inspect a binding and `GET /sync/streams` to list authorized streams. Use `POST /sync/{streamName}` for a single page or `PUT /sync/{streamName}/schedule` to configure polling. GET on the schedule path shows the next run, last success and retry state. RetailCo supports customers and orders. ShopCo supports customers only.
+
+## Preview customer reconciliation
+
+After the first MOCK_CRM customer sync, send an empty `POST /api/v1/tenants/{tenantId}/sources/{sourceId}/sync/customer-changes/reconciliation/preview`. The preview compares one historical page with raw receipts. It leaves business data and the live checkpoint unchanged. Only `COMPLETED` contains comparison results. See the [Day 23 lab](docs/DAY23_RECONCILIATION.md) to reproduce a missed change and interpret the report.
 
 ## Receive signed webhooks
 

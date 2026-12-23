@@ -3,12 +3,9 @@ package com.contextfabric.connector.scheduling;
 import java.util.UUID;
 
 import com.contextfabric.connector.ConnectorSyncService;
-import com.contextfabric.source.SourceNotFoundException;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.ProblemDetail;
-import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -52,10 +49,5 @@ public class ConnectorScheduleController {
         sync.requireStream(tenantId, sourceId, streamName);
         return jobs.find(tenantId, sourceId, streamName)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Schedule not configured"));
-    }
-
-    @ExceptionHandler(SourceNotFoundException.class)
-    public ProblemDetail sourceNotFound(SourceNotFoundException failure) {
-        return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, failure.getMessage());
     }
 }
