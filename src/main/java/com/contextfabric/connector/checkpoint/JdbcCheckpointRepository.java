@@ -5,6 +5,8 @@ import java.util.UUID;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 @Repository
 public class JdbcCheckpointRepository implements CheckpointRepository {
@@ -31,11 +33,22 @@ public class JdbcCheckpointRepository implements CheckpointRepository {
 
     @Override
     public Optional<ConnectorCheckpoint> findCheckpoint(String tenantId, UUID sourceId, String streamName) {
+        return selectCheckpoint(tenantId, sourceId, streamName, false);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Optional<ConnectorCheckpoint> lockCheckpoint(String tenantId, UUID sourceId, String streamName) {
+        return selectCheckpoint(tenantId, sourceId, streamName, true);
+    }
+
+    private Optional<ConnectorCheckpoint> selectCheckpoint(String tenantId, UUID sourceId, String streamName,
+                                                           boolean forUpdate) {
         return jdbc.sql("""
                 SELECT tenant_id, source_id, stream_name, cursor_value, revision
                 FROM connector_checkpoints
                 WHERE tenant_id = :tenantId AND source_id = :sourceId AND stream_name = :streamName
-                """)
+                """ + (forUpdate ? "FOR UPDATE" : ""))
                 .param("tenantId", tenantId)
                 .param("sourceId", sourceId)
                 .param("streamName", streamName)

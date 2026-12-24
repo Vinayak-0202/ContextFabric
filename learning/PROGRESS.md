@@ -125,3 +125,15 @@ Review the source registration feature below, then practice tracing a request th
 1. Run `ReconciliationReaderTests`. Predict what would change under Read Committed, try that isolation level locally, then restore Repeatable Read and explain the two outcomes.
 2. Add a test with one match, one missing event and one conflict on the same page. Check that `checked = matched + missing + conflicts` and discrepancies retain provider order.
 3. Why could a report with zero discrepancies still leave a customer projection out of date? Trace the path from a committed receipt to the event worker.
+
+## 2026-12-24 — M8b controlled missing-event recovery
+
+- Implemented the [Day 24 recovery lab](../docs/DAY24_RECOVERY.md) with a fresh authenticated provider read and explicit selection by external ID. Ingestion preserves original receipts. The worker applies the existing customer version rules.
+- Practiced transaction boundaries and idempotency. A successful retry creates a new audit ID and returns `ALREADY_PRESENT`. Failed batches leave neither new receipts nor a success audit. Provider quota is accounted for separately.
+- Observed a repair waiting on direct ingestion and another waiting on the checkpoint using PostgreSQL's `pg_blocking_pids`. Read Committed allowed the first to read the winning receipt. The second rolled back after the revision changed.
+
+### Practice and interview questions
+
+1. Explain why a revision check before HTTP can save quota but cannot replace the final row lock. Which transaction can still commit between those checks?
+2. A client times out just after commit. Predict the receipt count and audit count after its retry. How would a request idempotency key change that answer?
+3. Extend the direct ingestion race test with a different name for the same event ID. Predict which receipt survives, the HTTP status and the number of successful audits.

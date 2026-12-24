@@ -1,8 +1,8 @@
 # ContextFabric — Project Journal
 
-**Last updated:** 2026-12-23
+**Last updated:** 2026-12-24
 
-**Current milestone** — Day 23 (M8a) one-page customer reconciliation preview implemented and tested. Recovery writes remain a later milestone.
+**Current milestone** — M8b controlled missing-receipt repair implemented and verified for the one-page MOCK_CRM customer lab.
 
 This is the living project record. Keep it at `docs/PROJECT_JOURNAL.md` in the repository and update it in the same commit as each completed milestone. Keep mentorship instructions in `AGENTS.md`. Do not store credentials, tokens, real customer data, or personal information here.
 
@@ -495,3 +495,19 @@ Maven verify passed all 225 tests with zero failures, errors or skips. The 14 ne
 The [Day 23 lab](DAY23_RECONCILIATION.md) covers the missed-event scenario, operator responses and the recovery boundary. Two previews detected the same omitted event while preserving the checkpoint, full receipt and projected customer. An empty sync during HTTP invalidated the preview even with an unchanged cursor. A separate commit between the two snapshot reads became visible only on the next comparison.
 
 Interview question — How would you extend this to multiple pages if the provider changes history during a scan? Identify what must be stable before declaring an event missing.
+
+## Day 24 | M8b — Controlled missing-receipt repair
+
+### Verification on 2026-12-24
+
+Maven verify passed all 239 tests with zero failures, errors or skips. The 14 repair integration tests cover the [Day 24 lab](DAY24_RECOVERY.md), selection and access checks, shared quota, conflicting content, overlapping repairs, stale checkpoints and version protection. The mock CRM's opt-in `omit-102-once` mode reproduces a missed event without deleting local data.
+
+The packaged app ran over HTTP with the standalone mock and disposable PostgreSQL 17. The first preview found one missing receipt. Repair inserted CRM-EVT-102, a retry reported `ALREADY_PRESENT` with a distinct audit ID, and the next preview matched both IDs. The worker produced two customers. Both audits persisted and the entire checkpoint row stayed unchanged at revision 1.
+
+A second Maven verification passed all 239 tests. A separate HTTP run exercised all 21 application routes under `/api/v1`, including both sync streams, schedule configuration and lookup, signed webhook retries and unified customer context. Five rejected repair requests left the receipt and audit counts unchanged. The worker completed all five test events, and the unified context contained two identities, one order and one ticket.
+
+The concurrency tests observed PostgreSQL blocking on a competing receipt insert and on the final checkpoint lock. Direct ingestion won with one receipt. A revision change during the lock wait rolled back the whole repair. A separate test forced an audit constraint failure and verified that its receipt rolled back. A version 1 recovery left the existing version 5 projection intact.
+
+Interview question — How can an operator safely retry after losing the HTTP response if the checkpoint has advanced? What evidence does a successful-operation audit provide, and when would a request idempotency key be necessary?
+
+Next steps include bounded multi-page reconciliation with a persistent run cursor, then cross-transport identity, automated identity resolution and golden records.

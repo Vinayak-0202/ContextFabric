@@ -66,7 +66,7 @@ The suite covers tenant onboarding, source registration and lookup, tenant isola
 
 ## Pull customer and order changes
 
-Manual pulls, scheduled pulls and reconciliation previews share one PostgreSQL token bucket per provider account. See the [Day 22 quota lab](docs/DAY22_PROVIDER_QUOTAS.md) for rate settings, HTTP 429 responses and scheduler recovery.
+Manual pulls, scheduled pulls, reconciliation previews and repairs share one PostgreSQL token bucket per provider account. See the [Day 22 quota lab](docs/DAY22_PROVIDER_QUOTAS.md) for rate settings, HTTP 429 responses and scheduler recovery.
 
 **Before upgrading to V9**, stop all older application instances. Legacy jobs are paused and their checkpoints are preserved. Register new connected sources to pull changes. Existing sources still support direct event ingestion.
 
@@ -77,6 +77,10 @@ Under `/api/v1/tenants/{tenantId}/sources/{sourceId}`, use `GET /connection` to 
 ## Preview customer reconciliation
 
 After the first MOCK_CRM customer sync, send an empty `POST /api/v1/tenants/{tenantId}/sources/{sourceId}/sync/customer-changes/reconciliation/preview`. The preview compares one historical page with raw receipts. It leaves business data and the live checkpoint unchanged. Only `COMPLETED` contains comparison results. See the [Day 23 lab](docs/DAY23_RECONCILIATION.md) to reproduce a missed change and interpret the report.
+
+## Recover selected missing receipts
+
+Use `POST /api/v1/tenants/{tenantId}/sources/{sourceId}/sync/customer-changes/reconciliation/repair`. Copy `checkpointRevision` from a completed preview into `expectedCheckpointRevision` and supply the selected `externalEventIds`. Each successful request commits a repair audit and any new receipts together. The worker processes those receipts normally. See the [Day 24 recovery lab](docs/DAY24_RECOVERY.md) for the request, the opt-in `omit-102-once` mock scenario and verification queries. Keep the lab on loopback pending caller authorization.
 
 ## Receive signed webhooks
 

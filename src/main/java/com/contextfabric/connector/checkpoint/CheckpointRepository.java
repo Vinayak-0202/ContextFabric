@@ -9,5 +9,7 @@ public interface CheckpointRepository {
 
     Optional<ConnectorCheckpoint> findCheckpoint(String tenantId, UUID sourceId, String streamName);
 
+    Optional<ConnectorCheckpoint> lockCheckpoint(String tenantId, UUID sourceId, String streamName);
+
     boolean advanceCheckpoint(ConnectorCheckpoint expected, String nextCursor);
 }

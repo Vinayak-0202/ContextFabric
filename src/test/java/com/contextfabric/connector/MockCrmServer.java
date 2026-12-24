@@ -7,6 +7,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
@@ -52,8 +53,8 @@ public class MockCrmServer {
         String mode = args.length > 1 ? args[1] : "normal";
         String orderMode = args.length > 2 ? args[2] : "normal";
         var modes = List.of("normal", "429", "503", "slow", "invalid-json", "empty");
-        if (!modes.contains(mode) || !modes.contains(orderMode)) {
-            throw new IllegalArgumentException("Choose normal, 429, 503, slow, invalid-json, or empty");
+        if ((!modes.contains(mode) && !"omit-102-once".equals(mode)) || !modes.contains(orderMode)) {
+            throw new IllegalArgumentException("Choose normal, 429, 503, slow, invalid-json, empty or omit-102-once (customers only)");
         }
         String retailToken = System.getenv("CF_PROVIDER_TOKEN_MOCK_RETAIL_TOKEN");
         String shopToken = System.getenv("CF_PROVIDER_TOKEN_MOCK_SHOP_TOKEN");
@@ -63,12 +64,31 @@ public class MockCrmServer {
         }
         var tokens = Map.of("retail-001", retailToken, "shop-002", shopToken);
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
-        server.createContext(PATH, authenticated(tokens, exchange -> handle(exchange, mode)));
+        server.createContext(PATH, authenticated(tokens, customerHandler(mode)));
         server.createContext(ORDER_PATH, authenticated(tokens, exchange -> handle(exchange, orderMode)));
         server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
         server.start();
         System.out.println("Mock CRM (" + mode + ") at http://127.0.0.1:" + server.getAddress().getPort() + PATH);
         System.out.println("Orders (" + orderMode + ") at http://127.0.0.1:" + server.getAddress().getPort() + ORDER_PATH);
+    }
+
+    static HttpHandler customerHandler(String mode) {
+        if (!"omit-102-once".equals(mode)) {
+            return exchange -> handle(exchange, mode);
+        }
+        // Day 24 lab: skip 102 on the initial RetailCo pull, then replay the complete page.
+        var pending = new AtomicBoolean(true);
+        return exchange -> {
+            if ("GET".equals(exchange.getRequestMethod()) && PATH.equals(exchange.getRequestURI().getPath())
+                    && "retail-001".equals(exchange.getRequestHeaders().getFirst("X-Provider-Account"))
+                    && "limit=2".equals(exchange.getRequestURI().getRawQuery()) && pending.compareAndSet(true, false)) {
+                respond(exchange, 200, """
+                        {"items":[%s],"nextCursor":"%s","hasMore":true}
+                        """.formatted(CHANGES.getFirst(), CURSORS.get(2)));
+                return;
+            }
+            handle(exchange, "normal");
+        };
     }
 
     static HttpHandler authenticated(Map<String, String> tokens, HttpHandler delegate) {
