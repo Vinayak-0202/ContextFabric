@@ -1,0 +1,341 @@
+{
+  "info": {
+    "name": "ContextFabric Day 25 - Durable reconciliation",
+    "description": "Use an isolated fresh RetailCo binding and the omit-102-once mock. Run A once, restart only the app, then run B. Keep the run ID stored in this collection.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "providerBaseUrl",
+      "value": "http://127.0.0.1:8081"
+    },
+    {
+      "key": "retailTenantId",
+      "value": ""
+    },
+    {
+      "key": "retailSourceId",
+      "value": ""
+    },
+    {
+      "key": "day25RunId",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "A - Before restart",
+      "item": [
+        {
+          "name": "Sync first page with omission",
+          "request": {
+            "method": "POST",
+            "url": "{{providerBaseUrl}}/api/v1/tenants/{{retailTenantId}}/sources/{{retailSourceId}}/sync/customer-changes"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Sync first page with omission', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    const b = pm.response.json();",
+                  "    pm.expect(b).to.include({inserted:1, fetched:1, hasMore:true, checkpointRevision:1});",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Sync the remaining event",
+          "request": {
+            "method": "POST",
+            "url": "{{providerBaseUrl}}/api/v1/tenants/{{retailTenantId}}/sources/{{retailSourceId}}/sync/customer-changes"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Sync the remaining event', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    const b = pm.response.json();",
+                  "    pm.expect(b).to.include({inserted:1, fetched:1, hasMore:false, checkpointRevision:2});",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Capture target without scanning",
+          "request": {
+            "method": "POST",
+            "url": "{{providerBaseUrl}}/api/v1/tenants/{{retailTenantId}}/sources/{{retailSourceId}}/sync/customer-changes/reconciliation/runs"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Capture target without scanning', function () {",
+                  "    pm.response.to.have.status(201);",
+                  "    const b = pm.response.json();",
+                  "    pm.expect(b.runId).to.match(/^[0-9a-f-]{36}$/i);",
+                  "    pm.expect(b).to.eql({runId:b.runId, status:'RUNNING', targetCheckpointRevision:2, runRevision:0, pagesProcessed:0, checked:0, matched:0, missing:0, conflicts:0});",
+                  "    pm.collectionVariables.set('day25RunId', b.runId);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Commit the first scan page",
+          "request": {
+            "method": "POST",
+            "url": "{{providerBaseUrl}}/api/v1/tenants/{{retailTenantId}}/sources/{{retailSourceId}}/sync/customer-changes/reconciliation/runs/{{day25RunId}}/step",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"expectedRunRevision\":0}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Commit the first scan page', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    const b = pm.response.json();",
+                  "    pm.expect(b).to.eql({runId:pm.variables.get('day25RunId'), status:'RUNNING', targetCheckpointRevision:2, runRevision:1, pagesProcessed:1, checked:2, matched:1, missing:1, conflicts:0});",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Inspect provisional observations",
+          "request": {
+            "method": "GET",
+            "url": "{{providerBaseUrl}}/api/v1/tenants/{{retailTenantId}}/sources/{{retailSourceId}}/sync/customer-changes/reconciliation/runs/{{day25RunId}}/discrepancies?limit=50"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Inspect provisional observations', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    const b = pm.response.json();",
+                  "    pm.expect(b).to.eql({runId:pm.variables.get('day25RunId'),status:'RUNNING',provisional:true,items:[{externalEventId:'CRM-EVT-102',outcome:'MISSING',pageNumber:1}]});",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "B - After restart",
+      "item": [
+        {
+          "name": "Load persisted progress",
+          "request": {
+            "method": "GET",
+            "url": "{{providerBaseUrl}}/api/v1/tenants/{{retailTenantId}}/sources/{{retailSourceId}}/sync/customer-changes/reconciliation/runs/{{day25RunId}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Load persisted progress', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    const b = pm.response.json();",
+                  "    pm.expect(b).to.eql({runId:pm.variables.get('day25RunId'), status:'RUNNING', targetCheckpointRevision:2, runRevision:1, pagesProcessed:1, checked:2, matched:1, missing:1, conflicts:0});",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reject the stale first step",
+          "request": {
+            "method": "POST",
+            "url": "{{providerBaseUrl}}/api/v1/tenants/{{retailTenantId}}/sources/{{retailSourceId}}/sync/customer-changes/reconciliation/runs/{{day25RunId}}/step",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"expectedRunRevision\":0}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Reject the stale first step', function () {",
+                  "    pm.response.to.have.status(409);",
+                  "    const b = pm.response.json();",
+                  "    pm.expect(b.status).to.eql(409);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Resume at page two",
+          "request": {
+            "method": "POST",
+            "url": "{{providerBaseUrl}}/api/v1/tenants/{{retailTenantId}}/sources/{{retailSourceId}}/sync/customer-changes/reconciliation/runs/{{day25RunId}}/step",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"expectedRunRevision\":1}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Resume at page two', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    const b = pm.response.json();",
+                  "    pm.expect(b).to.eql({runId:pm.variables.get('day25RunId'), status:'COMPLETED', targetCheckpointRevision:2, runRevision:2, pagesProcessed:2, checked:3, matched:2, missing:1, conflicts:0});",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Read completed run",
+          "request": {
+            "method": "GET",
+            "url": "{{providerBaseUrl}}/api/v1/tenants/{{retailTenantId}}/sources/{{retailSourceId}}/sync/customer-changes/reconciliation/runs/{{day25RunId}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Read completed run', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    const b = pm.response.json();",
+                  "    pm.expect(b).to.eql({runId:pm.variables.get('day25RunId'), status:'COMPLETED', targetCheckpointRevision:2, runRevision:2, pagesProcessed:2, checked:3, matched:2, missing:1, conflicts:0});",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Find only missing 102",
+          "request": {
+            "method": "GET",
+            "url": "{{providerBaseUrl}}/api/v1/tenants/{{retailTenantId}}/sources/{{retailSourceId}}/sync/customer-changes/reconciliation/runs/{{day25RunId}}/discrepancies?limit=50"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Find only missing 102', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    const b = pm.response.json();",
+                  "    pm.expect(b).to.eql({runId:pm.variables.get('day25RunId'),status:'COMPLETED',provisional:false,items:[{externalEventId:'CRM-EVT-102',outcome:'MISSING',pageNumber:1}]});",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reject a further step",
+          "request": {
+            "method": "POST",
+            "url": "{{providerBaseUrl}}/api/v1/tenants/{{retailTenantId}}/sources/{{retailSourceId}}/sync/customer-changes/reconciliation/runs/{{day25RunId}}/step",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"expectedRunRevision\":2}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Reject a further step', function () {",
+                  "    pm.response.to.have.status(409);",
+                  "    const b = pm.response.json();",
+                  "    pm.expect(b.status).to.eql(409);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

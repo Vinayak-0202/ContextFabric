@@ -66,9 +66,22 @@ public class CrmHttpClient {
         return fetch(connection, "/order-changes", cursor);
     }
 
+    CrmChangePage fetchCustomerHistory(ConnectionContext connection, String cursor, int limit) {
+        // The scan writer records a repeated cursor as a durable terminal outcome.
+        return fetch(connection, "/customer-changes", cursor, limit);
+    }
+
     private CrmChangePage fetch(ConnectionContext connection, String path, String cursor) {
+        var page = fetch(connection, path, cursor, pageSize);
+        if (page.hasMore() && page.nextCursor().equals(cursor)) {
+            throw CrmException.invalidPage();
+        }
+        return page;
+    }
+
+    private CrmChangePage fetch(ConnectionContext connection, String path, String cursor, int limit) {
         String query = cursor == null ? "" : "cursor=" + URLEncoder.encode(cursor, StandardCharsets.UTF_8) + "&";
-        HttpRequest request = HttpRequest.newBuilder(URI.create(baseUrl + path + "?" + query + "limit=" + pageSize))
+        HttpRequest request = HttpRequest.newBuilder(URI.create(baseUrl + path + "?" + query + "limit=" + limit))
                 .header("Accept", "application/json")
                 .header("X-Provider-Account", connection.providerAccountId())
                 .header("Authorization", "Bearer " + credentials.resolve(connection.credentialRef()))
@@ -85,7 +98,7 @@ public class CrmHttpClient {
                 try {
                     var page = json.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
                             .readTree(response.body());
-                    return CrmChangePage.fromJson(page, cursor, pageSize);
+                    return CrmChangePage.fromJson(page, limit);
                 } catch (JacksonException failure) {
                     throw CrmException.invalidPage();
                 }

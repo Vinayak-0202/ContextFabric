@@ -31,7 +31,14 @@ public class CustomerChangesStreamHandler implements ConnectorStreamHandler {
 
     @Override
     public FetchedPage fetch(ConnectionContext connection, String cursor) {
-        var page = client.fetchCustomers(connection, cursor);
+        return adapt(client.fetchCustomers(connection, cursor));
+    }
+
+    public FetchedPage fetchHistory(ConnectionContext connection, String cursor, int pageSize) {
+        return adapt(client.fetchCustomerHistory(connection, cursor, pageSize));
+    }
+
+    private FetchedPage adapt(CrmChangePage page) {
         var events = page.items().stream().map(CrmChange::fromJson).map(adapter::adapt).toList();
         return new FetchedPage(events, page.nextCursor(), page.hasMore());
     }

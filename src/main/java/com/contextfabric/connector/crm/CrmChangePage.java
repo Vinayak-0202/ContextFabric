@@ -7,7 +7,7 @@ import tools.jackson.databind.JsonNode;
 
 public record CrmChangePage(List<JsonNode> items, String nextCursor, boolean hasMore) {
 
-    static CrmChangePage fromJson(JsonNode page, String previousCursor, int limit) {
+    static CrmChangePage fromJson(JsonNode page, int limit) {
         JsonNode items = page.path("items");
         JsonNode next = page.path("nextCursor");
         JsonNode more = page.path("hasMore");
@@ -15,7 +15,7 @@ public record CrmChangePage(List<JsonNode> items, String nextCursor, boolean has
             throw CrmException.invalidPage();
         }
         String cursor = next.stringValue();
-        if (cursor.isBlank() || cursor.indexOf(0) >= 0 || (more.booleanValue() && cursor.equals(previousCursor))) {
+        if (cursor.isBlank() || cursor.indexOf(0) >= 0) {
             throw CrmException.invalidPage();
         }
 

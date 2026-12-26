@@ -137,3 +137,15 @@ Review the source registration feature below, then practice tracing a request th
 1. Explain why a revision check before HTTP can save quota but cannot replace the final row lock. Which transaction can still commit between those checks?
 2. A client times out just after commit. Predict the receipt count and audit count after its retry. How would a request idempotency key change that answer?
 3. Extend the direct ingestion race test with a different name for the same event ID. Predict which receipt survives, the HTTP status and the number of successful audits.
+
+## 2026-12-24 — M8c durable multi-page reconciliation
+
+- Followed a fixed provider target across two pages and a JVM restart in the [Day 25 lab](../docs/DAY25_RECONCILIATION_RUNS.md). The live checkpoint can move independently.
+- Used one receipt query per page for a consistent statement snapshot. Bounded JVM memory comes with a storage cost of one observation per event per run.
+- Combined an expected revision with a short row lock. The losing request gets HTTP 409 even if both requests spent a provider permit.
+
+### Practice and interview questions
+
+1. Lose the response for a committed step and retry with the same revision. Which read tells you whether the step committed?
+2. Why does a unique constraint on the request cursor need `NULLS NOT DISTINCT` for page one?
+3. Insert a receipt between two steps. Explain why a completed run can still show that ID as missing and how a repair should handle it.

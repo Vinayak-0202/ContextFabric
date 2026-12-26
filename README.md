@@ -66,7 +66,7 @@ The suite covers tenant onboarding, source registration and lookup, tenant isola
 
 ## Pull customer and order changes
 
-Manual pulls, scheduled pulls, reconciliation previews and repairs share one PostgreSQL token bucket per provider account. See the [Day 22 quota lab](docs/DAY22_PROVIDER_QUOTAS.md) for rate settings, HTTP 429 responses and scheduler recovery.
+Manual pulls, scheduled pulls, reconciliation previews, run steps and repairs share one PostgreSQL token bucket per provider account. See the [Day 22 quota lab](docs/DAY22_PROVIDER_QUOTAS.md) for rate settings, HTTP 429 responses and scheduler recovery.
 
 **Before upgrading to V9**, stop all older application instances. Legacy jobs are paused and their checkpoints are preserved. Register new connected sources to pull changes. Existing sources still support direct event ingestion.
 
@@ -81,6 +81,10 @@ After the first MOCK_CRM customer sync, send an empty `POST /api/v1/tenants/{ten
 ## Recover selected missing receipts
 
 Use `POST /api/v1/tenants/{tenantId}/sources/{sourceId}/sync/customer-changes/reconciliation/repair`. Copy `checkpointRevision` from a completed preview into `expectedCheckpointRevision` and supply the selected `externalEventIds`. Each successful request commits a repair audit and any new receipts together. The worker processes those receipts normally. See the [Day 24 recovery lab](docs/DAY24_RECOVERY.md) for the request, the opt-in `omit-102-once` mock scenario and verification queries. Keep the lab on loopback pending caller authorization.
+
+## Reconcile multiple customer pages
+
+After customer sync, send `POST /api/v1/tenants/{tenantId}/sources/{sourceId}/sync/customer-changes/reconciliation/runs` to capture the current checkpoint. Each `POST /runs/{runId}/step` under the same reconciliation path compares one page using the expected run revision. Get the saved progress after a restart and continue from that revision. Runs leave the live checkpoint and receipts untouched. See the [Day 25 restart lab](docs/DAY25_RECONCILIATION_RUNS.md) and [Postman collection](requests/day25-reconciliation-runs.postman_collection.json).
 
 ## Receive signed webhooks
 

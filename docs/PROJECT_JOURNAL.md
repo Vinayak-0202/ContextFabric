@@ -2,7 +2,7 @@
 
 **Last updated:** 2026-12-24
 
-**Current milestone** — M8b controlled missing-receipt repair implemented and verified for the one-page MOCK_CRM customer lab.
+**Current milestone** — M8c durable multi-page reconciliation implemented and verified across a Spring Boot restart for MOCK_CRM customers.
 
 This is the living project record. Keep it at `docs/PROJECT_JOURNAL.md` in the repository and update it in the same commit as each completed milestone. Keep mentorship instructions in `AGENTS.md`. Do not store credentials, tokens, real customer data, or personal information here.
 
@@ -511,3 +511,15 @@ The concurrency tests observed PostgreSQL blocking on a competing receipt insert
 Interview question — How can an operator safely retry after losing the HTTP response if the checkpoint has advanced? What evidence does a successful-operation audit provide, and when would a request idempotency key be necessary?
 
 Next steps include bounded multi-page reconciliation with a persistent run cursor, then cross-transport identity, automated identity resolution and golden records.
+
+## Day 25 | M8c — Durable multi-page reconciliation
+
+A run freezes the existing customer checkpoint as its target. Each caller-driven step fetches one bounded page through the shared provider account and quota. A short Read Committed transaction then locks the scoped run, verifies the revision and scan cursor, and commits the page, observations and cumulative progress together. Flyway V12 stores event IDs and outcomes without customer payloads.
+
+The [restart lab](DAY25_RECONCILIATION_RUNS.md) exercises creation, progress, stepping and keyset-paginated discrepancies. A transient upstream error leaves the run retryable. An unreachable boundary, a repeated cursor, duplicate IDs or an exhausted page budget ends the scan as inconclusive. Only a completed run has final results. Each page observes local receipts at comparison time. Future scan-driven repair must recheck current state.
+
+### Verification on 2026-12-24
+
+Maven verify passed 255 tests including 16 new integration tests. The concurrent step test proved that two provider calls can race but only one page commits. A forced database failure rolled back observations and counters together.
+
+All 11 Postman requests passed against a packaged app, the standalone mock and PostgreSQL 17. After page one, the JVM was stopped and restarted with both defaults changed to 1. The run retained its original page size 2 and budget 100. It completed at revision 2 with three checked, two matched, CRM-EVT-102 missing and zero conflicts. SQL confirmed two persisted pages, three observations and unchanged raw receipts and live checkpoint.
