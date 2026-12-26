@@ -1,0 +1,166 @@
+{
+  "info": {
+    "name": "ContextFabric Day 26 - Automatic reconciliation",
+    "description": "Run once with a fresh RetailCo account, the omit-102-once mock and reconciliation scheduling enabled. Set the runner delay to 500 ms. The progress request repeats up to 60 times. No manual steps or repairs.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "providerBaseUrl",
+      "value": "http://127.0.0.1:8081"
+    },
+    {
+      "key": "retailTenantId",
+      "value": ""
+    },
+    {
+      "key": "retailSourceId",
+      "value": ""
+    },
+    {
+      "key": "day26RunId",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "Sync first page with omission",
+      "request": {
+        "method": "POST",
+        "url": "{{providerBaseUrl}}/api/v1/tenants/{{retailTenantId}}/sources/{{retailSourceId}}/sync/customer-changes"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Sync first page with omission', function () {",
+              "    pm.response.to.have.status(200);",
+              "    const b = pm.response.json();",
+              "    pm.expect(b).to.include({inserted:1, fetched:1, hasMore:true, checkpointRevision:1});",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Sync the remaining event",
+      "request": {
+        "method": "POST",
+        "url": "{{providerBaseUrl}}/api/v1/tenants/{{retailTenantId}}/sources/{{retailSourceId}}/sync/customer-changes"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Sync the remaining event', function () {",
+              "    pm.response.to.have.status(200);",
+              "    const b = pm.response.json();",
+              "    pm.expect(b).to.include({inserted:1, fetched:1, hasMore:false, checkpointRevision:2});",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Queue automatic scan",
+      "request": {
+        "method": "POST",
+        "url": "{{providerBaseUrl}}/api/v1/tenants/{{retailTenantId}}/sources/{{retailSourceId}}/sync/customer-changes/reconciliation/runs",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"executionMode\": \"AUTOMATIC\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Queue automatic scan', function () {",
+              "    pm.response.to.have.status(201);",
+              "    const b = pm.response.json();",
+              "    pm.expect(b.runId).to.match(/^[0-9a-f-]{36}$/i);",
+              "    pm.expect(b).to.eql({runId:b.runId, executionMode:'AUTOMATIC', consecutiveFailures:0, status:'RUNNING', targetCheckpointRevision:2, runRevision:0, pagesProcessed:0, checked:0, matched:0, missing:0, conflicts:0});",
+              "    pm.collectionVariables.set('day26RunId', b.runId);",
+              "    pm.collectionVariables.set('day26Polls', '0');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Wait for automatic completion",
+      "request": {
+        "method": "GET",
+        "url": "{{providerBaseUrl}}/api/v1/tenants/{{retailTenantId}}/sources/{{retailSourceId}}/sync/customer-changes/reconciliation/runs/{{day26RunId}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Progress belongs to this scan', function () {",
+              "    pm.response.to.have.status(200);",
+              "    const b = pm.response.json();",
+              "    pm.expect(b).to.include({runId:pm.variables.get('day26RunId'), executionMode:'AUTOMATIC', targetCheckpointRevision:2, consecutiveFailures:0});",
+              "    pm.expect(b).not.to.have.property('leaseToken');",
+              "    if (b.status === 'RUNNING') {",
+              "        pm.expect(b.nextAttemptAt).to.be.a('string');",
+              "        const n = Number(pm.collectionVariables.get('day26Polls')) + 1;",
+              "        pm.collectionVariables.set('day26Polls', String(n));",
+              "        pm.expect(n, 'Worker still pending. Check scheduling and database state.').to.be.below(60);",
+              "        pm.execution.setNextRequest(pm.info.requestName);",
+              "    } else {",
+              "        pm.expect(b).to.include({status:'COMPLETED', runRevision:2, pagesProcessed:2, checked:3, matched:2, missing:1, conflicts:0});",
+              "        pm.expect(b).not.to.have.property('nextAttemptAt');",
+              "    }",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Find only missing 102",
+      "request": {
+        "method": "GET",
+        "url": "{{providerBaseUrl}}/api/v1/tenants/{{retailTenantId}}/sources/{{retailSourceId}}/sync/customer-changes/reconciliation/runs/{{day26RunId}}/discrepancies?limit=50"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Find only missing 102', function () {",
+              "    pm.response.to.have.status(200);",
+              "    const b = pm.response.json();",
+              "    pm.expect(b).to.eql({runId:pm.variables.get('day26RunId'),status:'COMPLETED',provisional:false,items:[{externalEventId:'CRM-EVT-102',outcome:'MISSING',pageNumber:1}]});",
+              "});"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

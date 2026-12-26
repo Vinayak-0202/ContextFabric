@@ -1,15 +1,12 @@
 package com.contextfabric.reconciliation;
 
 import java.util.HashSet;
-import java.util.Objects;
 
 import com.contextfabric.connector.stream.FetchedPage;
 import com.contextfabric.ingestion.RawEventRepository;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.server.ResponseStatusException;
 
 @Service
 class ReconciliationRunWriter {
@@ -28,10 +25,6 @@ class ReconciliationRunWriter {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public ReconciliationRunResponse commitPage(ReconciliationRun expected, FetchedPage page) {
         var run = runs.lock(expected);
-        run.requireStep(expected.runRevision());
-        if (!Objects.equals(run.nextScanCursor(), expected.nextScanCursor())) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Scan position changed");
-        }
 
         // A malformed traversal must not contribute a second copy of a page or event.
         String next = page.nextCursor();

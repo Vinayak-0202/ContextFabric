@@ -111,6 +111,7 @@ public class CrmHttpClient {
                 throw new ProviderRateLimitException(cooldown, true);
             }
             case 503 -> throw new CrmException(HttpStatus.SERVICE_UNAVAILABLE, "CRM is unavailable");
+            case 504 -> throw new CrmException(HttpStatus.GATEWAY_TIMEOUT, "CRM request timed out");
             default -> throw new CrmException(HttpStatus.BAD_GATEWAY, "Unexpected CRM response status");
         }
     }

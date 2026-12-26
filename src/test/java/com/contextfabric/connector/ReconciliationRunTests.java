@@ -13,6 +13,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import com.contextfabric.PostgresTestConfiguration;
 import com.contextfabric.connector.checkpoint.CheckpointRepository;
 import com.contextfabric.ingestion.RawEventRepository;
+import com.contextfabric.reconciliation.ReconciliationRunJobRunner;
 import com.contextfabric.source.RegisterSourceRequest;
 import com.contextfabric.source.SourceService;
 import com.contextfabric.source.SourceType;
@@ -72,6 +73,7 @@ class ReconciliationRunTests {
     private static final HttpServer CRM = startCrm();
 
     @Autowired private MockMvc mvc;
+    @Autowired private ReconciliationRunJobRunner worker;
     @Autowired private JdbcClient jdbc;
     @Autowired private SourceService sources;
     @Autowired private CheckpointRepository checkpoints;
@@ -141,6 +143,256 @@ class ReconciliationRunTests {
 
     private void sync() throws Exception {
         mvc.perform(post(SYNC, TENANT, source)).andExpect(status().isOk());
+    }
+
+    private ResultActions requestAutomatic() throws Exception {
+        return mvc.perform(post(RUNS, TENANT, source).contentType("application/json")
+                .content("{\"executionMode\":\"AUTOMATIC\"}"));
+    }
+
+    private UUID automatic() throws Exception {
+        String body = requestAutomatic().andExpect(status().isCreated())
+                .andExpect(jsonPath("$.executionMode").value("AUTOMATIC"))
+                .andExpect(jsonPath("$.consecutiveFailures").value(0))
+                .andExpect(jsonPath("$.status").value("RUNNING"))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(body).doesNotContain("lease", TOKEN, "cursor");
+        return UUID.fromString(JsonPath.read(body, "$.runId"));
+    }
+
+    private void makeDue(UUID run) {
+        assertThat(jdbc.sql("""
+                UPDATE reconciliation_runs SET next_attempt_at=clock_timestamp()
+                WHERE id=? AND status='RUNNING' AND lease_token IS NULL
+                """).param(run).update()).isOne();
+    }
+
+    private void assertReleased(UUID id, boolean terminal) {
+        assertThat(jdbc.sql("""
+                SELECT lease_token IS NULL AND lease_until IS NULL AND (next_attempt_at IS NULL) = ?
+                FROM reconciliation_runs WHERE id=?
+                """).param(terminal).param(id).query(Boolean.class).single()).isTrue();
+    }
+
+    @Test
+    void emptyPostWithDefaultFormContentTypeStillStartsManualRun() throws Exception {
+        sync();
+        String form = "application/x-www-form-urlencoded;charset=UTF-8";
+        String body = mvc.perform(post(RUNS, TENANT, source).contentType(form).header("Content-Length", "0"))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.executionMode").doesNotExist())
+                .andReturn().getResponse().getContentAsString();
+        mvc.perform(post(RUNS, TENANT, source).contentType(form).content("executionMode=AUTOMATIC"))
+                .andExpect(status().isUnsupportedMediaType());
+        assertThat(calls.get()).isOne();
+        step(UUID.fromString(JsonPath.read(body, "$.runId")), 0).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("COMPLETED"));
+    }
+
+    @Test
+    void automaticStepsAreExclusiveAndManualRunsRemainIndependent() throws Exception {
+        sync();
+        for (String body : List.of("{\"executionMode\":0}", "{\"executionMode\":\"OTHER\"}",
+                "{\"executionMode\":null}", "{\"leaseToken\":\"x\"}")) {
+            mvc.perform(post(RUNS, TENANT, source).contentType("application/json").content(body))
+                    .andExpect(status().isBadRequest());
+        }
+        UUID id = automatic();
+        requestAutomatic().andExpect(status().isConflict());
+        step(id, 0).andExpect(status().isConflict());
+        UUID manual = start();
+        mvc.perform(post(RUNS, TENANT, source).contentType("application/json")
+                .content("{\"executionMode\":\"MANUAL\"}")).andExpect(status().isCreated());
+        assertThat(calls.get()).isOne();
+        worker.runOnce();
+        worker.runOnce();
+        assertThat(calls.get()).isEqualTo(2);
+        assertThat(progress(manual)).contains("\"runRevision\":0");
+        assertThat(progress(id)).contains("COMPLETED");
+        assertReleased(id, true);
+        automatic();
+    }
+
+    @Test
+    void automaticRunCommitsOnePagePerClaimWithoutChangingBusinessState() throws Exception {
+        handler = MockCrmServer.customerHandler("omit-102-once");
+        sync();
+        sync();
+        String before = businessRows();
+        UUID id = automatic();
+        worker.runOnce();
+        assertReleased(id, false);
+        assertThat(progress(id)).contains("\"pagesProcessed\":1", "\"missing\":1", "RUNNING");
+        assertThat(jdbc.sql("SELECT next_attempt_at - updated_at >= interval '0.99 second' FROM reconciliation_runs WHERE id=?")
+                .param(id).query(Boolean.class).single()).isTrue();
+        makeDue(id);
+        worker.runOnce();
+        assertReleased(id, true);
+        assertThat(progress(id)).contains("COMPLETED", "\"checked\":3", "\"matched\":2", "\"missing\":1",
+                "\"conflicts\":0", "\"runRevision\":2", "\"consecutiveFailures\":0");
+        mvc.perform(get(ITEMS, TENANT, source, id)).andExpect(jsonPath("$.provisional").value(false))
+                .andExpect(jsonPath("$.items[0].externalEventId").value("CRM-EVT-102"));
+        assertThat(businessRows()).isEqualTo(before);
+        assertThat(count(id, "reconciliation_scan_pages")).isEqualTo(2);
+        assertThat(count(id, "reconciliation_run_events")).isEqualTo(3);
+    }
+
+    @Test
+    void workerCommitsClaimBeforeHttpAndOtherPollersSkipIt() throws Exception {
+        sync();
+        UUID id = automatic();
+        var fetching = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        handler = exchange -> {
+            fetching.countDown();
+            try {
+                release.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw new IOException(ex);
+            }
+            MockCrmServer.handle(exchange, "normal");
+        };
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            var first = executor.submit(worker::runOnce);
+            try {
+                assertThat(fetching.await(5, TimeUnit.SECONDS)).isTrue();
+                assertThat(pool.getHikariPoolMXBean().getActiveConnections()).isZero();
+                assertThat(jdbc.sql("SELECT lease_token FROM reconciliation_runs WHERE id=?")
+                        .param(id).query(UUID.class).single()).isNotNull();
+                worker.runOnce();
+                assertThat(calls.get()).isEqualTo(2);
+            } finally {
+                release.countDown();
+            }
+            first.get(10, TimeUnit.SECONDS);
+        }
+        assertThat(progress(id)).contains("COMPLETED");
+        assertReleased(id, true);
+    }
+
+    @Test
+    void localQuotaDefersOnlyOneAccountAndPreservesPreviousFailureCount() throws Exception {
+        sync();
+        UUID first = source;
+        UUID deferred = automatic();
+        handler = MockCrmServer.customerHandler("503");
+        worker.runOnce();
+        handler = MockCrmServer.customerHandler("normal");
+        jdbc.sql("""
+                UPDATE provider_rate_limits SET tokens=0, last_refill_at=clock_timestamp(), refill_per_second=0.01
+                WHERE source_id=?
+                """).param(first).update();
+        makeDue(deferred);
+        worker.runOnce();
+        assertReleased(deferred, false);
+        assertThat(calls.get()).isEqualTo(2);
+        String waiting = progress(deferred);
+        assertThat(waiting).contains("ACCOUNT_RATE_LIMITED", "nextAttemptAt", "\"consecutiveFailures\":1", "\"runRevision\":0");
+        source = register("scan-lab");
+        sync();
+        UUID other = automatic();
+        worker.runOnce();
+        assertThat(progress(other)).contains("COMPLETED");
+        source = first;
+        assertThat(progress(deferred)).isEqualTo(waiting);
+        jdbc.sql("UPDATE provider_rate_limits SET tokens=1 WHERE source_id=?").param(first).update();
+        makeDue(deferred);
+        worker.runOnce();
+        assertThat(progress(deferred)).contains("COMPLETED", "\"consecutiveFailures\":0").doesNotContain("lastErrorCode", "nextAttemptAt");
+    }
+
+    @Test
+    void upstreamLimitRespectsSharedCooldown() throws Exception {
+        sync();
+        UUID id = automatic();
+        handler = exchange -> {
+            exchange.getResponseHeaders().set("Retry-After", "45");
+            MockCrmServer.respond(exchange, 429, "{}");
+        };
+        worker.runOnce();
+        assertThat(progress(id)).contains("CRM_RATE_LIMITED", "\"consecutiveFailures\":1", "RUNNING");
+        assertReleased(id, false);
+        assertThat(jdbc.sql("""
+                SELECT r.next_attempt_at >= p.blocked_until AND p.blocked_until > now() + interval '30 seconds'
+                FROM reconciliation_runs r JOIN provider_rate_limits p USING (tenant_id,source_id) WHERE r.id=?
+                """).param(id).query(Boolean.class).single()).isTrue();
+        mvc.perform(post(SYNC, TENANT, source)).andExpect(status().isTooManyRequests());
+        worker.runOnce();
+        assertThat(calls.get()).isEqualTo(2);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"503,CRM_UNAVAILABLE", "slow,CRM_TIMEOUT", "504,CRM_TIMEOUT", "invalid-json,CRM_ERROR"})
+    void transientFailurePreservesProgressAndResetsOnSuccess(String mode, String code) throws Exception {
+        sync();
+        sync();
+        UUID id = automatic();
+        worker.runOnce();
+        makeDue(id);
+        handler = mode.equals("504") ? exchange -> MockCrmServer.respond(exchange, 504, "{}")
+                : MockCrmServer.customerHandler(mode);
+        worker.runOnce();
+        assertReleased(id, false);
+        assertThat(progress(id)).contains(code, "\"consecutiveFailures\":1", "\"runRevision\":1", "RUNNING");
+        assertThat(count(id, "reconciliation_scan_pages")).isOne();
+        handler = MockCrmServer.customerHandler("normal");
+        makeDue(id);
+        worker.runOnce();
+        assertThat(progress(id)).contains("COMPLETED", "\"consecutiveFailures\":0").doesNotContain("lastErrorCode", "nextAttemptAt");
+    }
+
+    @Test
+    void exponentialBackoffStopsAtFiveFailures() throws Exception {
+        sync();
+        UUID id = automatic();
+        handler = MockCrmServer.customerHandler("503");
+        for (int delay : List.of(5, 10, 20, 40)) {
+            worker.runOnce();
+            assertReleased(id, false);
+            assertThat(jdbc.sql("SELECT round(extract(epoch FROM next_attempt_at-updated_at)) FROM reconciliation_runs WHERE id=?")
+                    .param(id).query(Integer.class).single()).isEqualTo(delay);
+            makeDue(id);
+        }
+        worker.runOnce();
+        worker.runOnce();
+        assertThat(progress(id)).contains("FAILED", "RETRY_EXHAUSTED", "CRM_UNAVAILABLE",
+                "\"consecutiveFailures\":5", "\"runRevision\":1");
+        assertThat(calls.get()).isEqualTo(6);
+        assertReleased(id, true);
+        automatic();
+    }
+
+    @Test
+    void revokedGrantStopsWorkerBeforeHttp() throws Exception {
+        sync();
+        UUID id = automatic();
+        jdbc.sql("UPDATE source_connections SET credential_ref='revoked' WHERE source_id=?").param(source).update();
+        worker.runOnce();
+        assertThat(calls.get()).isOne();
+        assertReleased(id, true);
+        assertThat(jdbc.sql("""
+                SELECT status='FAILED' AND last_error_code='ACCOUNT_NOT_AUTHORIZED'
+                   AND run_revision=1 AND consecutive_failures=1 AND pages_processed=0
+                FROM reconciliation_runs WHERE id=?
+                """).param(id).query(Boolean.class).single()).isTrue();
+        mvc.perform(get(RUN, TENANT, source, id)).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void permanentAccessFailureAndInvalidTraversalBothReleaseLease() throws Exception {
+        sync();
+        UUID denied = automatic();
+        handler = exchange -> MockCrmServer.respond(exchange, 403, "private detail");
+        worker.runOnce();
+        assertThat(progress(denied)).contains("FAILED", "PROVIDER_AUTH_FAILED", "\"consecutiveFailures\":1")
+                .doesNotContain("private detail");
+        assertReleased(denied, true);
+        UUID invalid = automatic();
+        serve("cursor-002", false, "E1", "E1");
+        worker.runOnce();
+        assertThat(progress(invalid)).contains("INCONCLUSIVE", "DUPLICATE_EVENT_ID", "\"consecutiveFailures\":0");
+        assertReleased(invalid, true);
+        assertThat(count(invalid, "reconciliation_scan_pages")).isZero();
     }
 
     private UUID start() throws Exception {

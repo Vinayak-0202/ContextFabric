@@ -149,3 +149,15 @@ Review the source registration feature below, then practice tracing a request th
 1. Lose the response for a committed step and retry with the same revision. Which read tells you whether the step committed?
 2. Why does a unique constraint on the request cursor need `NULLS NOT DISTINCT` for page one?
 3. Insert a receipt between two steps. Explain why a completed run can still show that ID as missing and how a repair should handle it.
+
+## 2026-12-26 — M8d distributed reconciliation scheduling
+
+- Ran the [automatic worker lab](../docs/DAY26_AUTOMATIC_RECONCILIATION.md). The scheduler triggers a poll. PostgreSQL decides which row is due and owns the recovery state across restarts.
+- Used one short claim transaction, provider I/O with no open transaction and a separate fenced page commit. The final statement checks expiry even if the worker acquired the row lock earlier.
+- Distinguished a local quota denial from a provider rejection. Only the latter spends retry budget. Both release the worker for other accounts.
+
+### Practice and interview questions
+
+1. Both workers have revision 1. Demonstrate why an expired worker's response cannot advance the new owner's cursor or change its retry deadline.
+2. Predict how a 30-second lease behaves if a worker stops immediately after claiming a page. Repeat for a crash immediately after commit.
+3. Explain why a scheduler delay of one second can coexist with a per-run retry delay of 40 seconds. Which timestamp determines eligibility?

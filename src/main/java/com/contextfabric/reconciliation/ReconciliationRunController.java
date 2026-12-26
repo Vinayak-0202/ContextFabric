@@ -28,11 +28,29 @@ public class ReconciliationRunController {
         this.service = service;
     }
 
+    // Some clients send a form content type even on a zero-byte POST. There is no body to decode.
+    @PostMapping(headers = "Content-Length=0")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ReconciliationRunResponse startEmpty(@PathVariable @NotBlank @Size(max = 64) String tenantId,
+                                                @PathVariable UUID sourceId, @PathVariable String streamName) {
+        return service.start(tenantId, sourceId, streamName, ReconciliationExecutionMode.MANUAL);
+    }
+
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public ReconciliationRunResponse start(@PathVariable @NotBlank @Size(max = 64) String tenantId,
-                                           @PathVariable UUID sourceId, @PathVariable String streamName) {
-        return service.start(tenantId, sourceId, streamName);
+                                           @PathVariable UUID sourceId, @PathVariable String streamName,
+                                           @RequestBody(required = false) JsonNode body) {
+        var mode = ReconciliationExecutionMode.MANUAL;
+        if (body != null && !(body.isObject() && body.isEmpty())) {
+            var value = body.path("executionMode");
+            if (body.size() != 1 || !value.isString()
+                    || !("MANUAL".equals(value.stringValue()) || "AUTOMATIC".equals(value.stringValue()))) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Expected executionMode MANUAL or AUTOMATIC");
+            }
+            mode = ReconciliationExecutionMode.valueOf(value.stringValue());
+        }
+        return service.start(tenantId, sourceId, streamName, mode);
     }
 
     @PostMapping("/{runId}/step")

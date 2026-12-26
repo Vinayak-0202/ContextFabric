@@ -86,6 +86,10 @@ Use `POST /api/v1/tenants/{tenantId}/sources/{sourceId}/sync/customer-changes/re
 
 After customer sync, send `POST /api/v1/tenants/{tenantId}/sources/{sourceId}/sync/customer-changes/reconciliation/runs` to capture the current checkpoint. Each `POST /runs/{runId}/step` under the same reconciliation path compares one page using the expected run revision. Get the saved progress after a restart and continue from that revision. Runs leave the live checkpoint and receipts untouched. See the [Day 25 restart lab](docs/DAY25_RECONCILIATION_RUNS.md) and [Postman collection](requests/day25-reconciliation-runs.postman_collection.json).
 
+## Run reconciliation automatically
+
+Set `contextfabric.reconciliation.scheduling.enabled=true` on a worker instance and send `{"executionMode":"AUTOMATIC"}` to the same run creation endpoint. Follow progress with `GET /runs/{runId}`. PostgreSQL stores the next attempt and worker lease. With scheduling disabled, automatic runs stay queued. See the [Day 26 worker and restart lab](docs/DAY26_AUTOMATIC_RECONCILIATION.md) and [Postman collection](requests/day26-automatic-reconciliation.postman_collection.json).
+
 ## Receive signed webhooks
 
 Import the [signed webhook Postman collection](requests/webhook.postman_collection.json) and follow the [step-by-step guide](docs/WEBHOOK_POSTMAN.md). It covers source registration, local signing keys, delivery, retries, rejection tests and unified context. The [Java sender lab](docs/WEBHOOK.md) exercises the same endpoint at `POST /api/v1/tenants/{tenantId}/sources/{sourceId}/webhooks`.

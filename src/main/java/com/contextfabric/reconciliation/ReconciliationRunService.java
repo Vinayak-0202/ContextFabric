@@ -37,13 +37,14 @@ public class ReconciliationRunService {
         this.maxPages = maxPages;
     }
 
-    public ReconciliationRunResponse start(String tenantId, UUID sourceId, String streamName) {
+    public ReconciliationRunResponse start(String tenantId, UUID sourceId, String streamName,
+                                           ReconciliationExecutionMode mode) {
         var connection = source.requireStream(tenantId, sourceId, streamName);
         var target = source.checkpoint(connection, streamName);
         if (target.revision() < 1 || target.cursorValue() == null || target.cursorValue().isBlank()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "A successful sync is required before scanning");
         }
-        return runs.create(target, pageSize, maxPages).response();
+        return runs.create(target, pageSize, maxPages, mode).response();
     }
 
     @Transactional(propagation = Propagation.NEVER)
@@ -58,7 +59,7 @@ public class ReconciliationRunService {
 
     public ReconciliationRunResponse progress(String tenantId, UUID sourceId, String streamName, UUID id) {
         source.requireStream(tenantId, sourceId, streamName);
-        return runs.get(tenantId, sourceId, streamName, id).response();
+        return runs.get(tenantId, sourceId, streamName, id).progress();
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)

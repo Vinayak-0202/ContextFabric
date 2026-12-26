@@ -1,8 +1,8 @@
 # ContextFabric — Project Journal
 
-**Last updated:** 2026-12-24
+**Last updated:** 2026-12-26
 
-**Current milestone** — M8c durable multi-page reconciliation implemented and verified across a Spring Boot restart for MOCK_CRM customers.
+**Current milestone:** M8c durable, bounded multi-page reconciliation reviewed and accepted for learning. M8d automatic reconciliation with worker leases and retry scheduling implemented and verified locally (Day 26).
 
 This is the living project record. Keep it at `docs/PROJECT_JOURNAL.md` in the repository and update it in the same commit as each completed milestone. Keep mentorship instructions in `AGENTS.md`. Do not store credentials, tokens, real customer data, or personal information here.
 
@@ -523,3 +523,15 @@ The [restart lab](DAY25_RECONCILIATION_RUNS.md) exercises creation, progress, st
 Maven verify passed 255 tests including 16 new integration tests. The concurrent step test proved that two provider calls can race but only one page commits. A forced database failure rolled back observations and counters together.
 
 All 11 Postman requests passed against a packaged app, the standalone mock and PostgreSQL 17. After page one, the JVM was stopped and restarted with both defaults changed to 1. The run retained its original page size 2 and budget 100. It completed at revision 2 with three checked, two matched, CRM-EVT-102 missing and zero conflicts. SQL confirmed two persisted pages, three observations and unchanged raw receipts and live checkpoint.
+
+## Day 26 implementation and verification — 2026-12-26
+
+The [automatic reconciliation lab](DAY26_AUTOMATIC_RECONCILIATION.md) covers the worker lifecycle. V13 upgrades existing runs to manual mode and keeps their scan state. The dedicated scheduler is opt-in. A worker claims one page, commits the claim before HTTP, then verifies ownership under the row lock and at the final write. Losing ownership rolls back the whole page. Automatic progress reports the next attempt while running. Claims and retries preserve the revision. A terminal failure advances it once.
+
+Maven verify passed 272 tests with zero failures, errors or skips. Seventeen new cases cover upgrades, locked candidates, competing workers, lease replacement at the same revision, expiry after observation insertion, authorization, quota isolation, retry deadlines, terminal outcomes and automatic progress. The migration test protects the V12 completion timestamp rule. During development, PostgreSQL rejected FAILED transitions because the old reason check remained in place. Inspecting the generated constraints identified the correct V12 check to replace.
+
+The [Day 26 Postman collection](../requests/day26-automatic-reconciliation.postman_collection.json) passed six requests and six assertions on the packaged application. In a separate PostgreSQL 17 lab, the first JVM stopped after page one. A replacement resumed without manual steps. The completed scan checked three events, matched two and found CRM-EVT-102 missing, with zero conflicts. SQL confirmed unchanged receipts and live checkpoint. Two concurrent JVMs then handled separate accounts. Across all three runs, five pages persisted and no lease or due time remained.
+
+A follow-up HTTP check covered all 25 application routes. PowerShell sent an empty POST with a form content type and the JSON handler returned 415. The controller now accepts a zero-byte POST as manual creation and rejects nonempty form submissions. A regression test covers both. The repeated HTTP run verified both sync streams, idempotent repair and signed webhook retries, five completed events and a unified context with two identities, one order and one ticket.
+
+Each provider attempt can spend quota even if a lease expires. The final fence protects committed progress. Automatic reconciliation still records observations only. A later recovery operation must revalidate any proposed repairs.
